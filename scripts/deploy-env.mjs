@@ -57,8 +57,9 @@ try {
     throw error
   }
   await client.ensureDir(remote)
-  await client.uploadFrom('.env', `${remote.replace(/\/$/, '')}/.env`)
-  console.log('Uploaded .env to ' + remote)
+  // ensureDir leaves the client inside the remote folder, so upload by basename only.
+  await client.uploadFrom('.env', '.env')
+  console.log(`Uploaded .env to ${await client.pwd()}`)
 } finally {
   client.close()
 }

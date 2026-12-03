@@ -10,7 +10,7 @@ Your laptop and the public site do not share data. Recordings you make locally s
 
 - Node.js 20 or newer, only on the machine where you develop and deploy
 - PHP 8.1 or newer, with PDO SQLite and curl, both locally and on the host
-- A PHP host that can write files, if you want to test online
+- A PHP host that can write files, if you want to test online. If the host still runs PHP 7.x, API calls return empty HTTP 500 responses. On Netsons/cPanel, set the domain (or this folder) to `ea-php81` or newer in MultiPHP Manager, then redeploy so `.htaccess` can pin PHP 8.1 for this directory.
 - An [ElevenLabs](https://elevenlabs.io/) API key for transcription, music, and sound effects
 - A YouTube channel and Google OAuth client, only if you publish from the app
 
