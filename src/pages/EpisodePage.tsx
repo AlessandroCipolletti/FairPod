@@ -587,14 +587,10 @@ export function EpisodePage() {
               <section className="card stack script-pane script-pane-fill">
                 <div className="section-head">
                   <div>
-                    <p className="eyebrow">Step 1</p>
                     <h1>Script</h1>
                   </div>
                   <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
                 </div>
-                <p className="muted">
-                  Draft the episode in text, or record intermediate takes that transcribe into the script.
-                </p>
                 <label className="field">
                   <span>Episode title</span>
                   <input

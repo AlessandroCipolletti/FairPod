@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { listMicrophones, podcastAudioConstraints } from '../lib/audio'
+import { cleanMicrophoneLabel, listMicrophones, podcastAudioConstraints } from '../lib/audio'
 
 const STORAGE_KEY = 'fairpod.micId'
 
@@ -69,11 +69,14 @@ export function MicSelect({
         </button>
       ) : (
         <label>
-          <span>Microphone</span>
-          <select value={deviceId} onChange={(event) => onChange(event.target.value)}>
+          <select
+            aria-label="Microphone"
+            value={deviceId}
+            onChange={(event) => onChange(event.target.value)}
+          >
             {devices.map((device, index) => (
               <option key={device.deviceId || index} value={device.deviceId}>
-                {device.label || `Microphone ${index + 1}`}
+                {device.label ? cleanMicrophoneLabel(device.label, index) : `Microphone ${index + 1}`}
               </option>
             ))}
           </select>

@@ -30,10 +30,24 @@ export function formatWhen(iso: string): string {
   })
 }
 
+/** Drop browser "Default …" aliases and scrub hex/USB ids from labels. */
+export function cleanMicrophoneLabel(label: string, index = 0): string {
+  const cleaned = label
+    .replace(/\s*\((?:[0-9a-f]{4}:[0-9a-f]{4}|[0-9a-f]{6,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned || `Microphone ${index + 1}`
+}
+
 export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
   if (!navigator.mediaDevices?.enumerateDevices) return []
   const devices = await navigator.mediaDevices.enumerateDevices()
-  return devices.filter((device) => device.kind === 'audioinput')
+  return devices.filter((device) => {
+    if (device.kind !== 'audioinput') return false
+    const label = device.label.trim()
+    if (label && /^default\b/i.test(label)) return false
+    return true
+  })
 }
 
 /** Capture settings for speech. Browser AGC is off — it often makes the first seconds louder. */
