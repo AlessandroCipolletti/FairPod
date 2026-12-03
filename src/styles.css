@@ -34,7 +34,7 @@ p, h1, h2 { margin: 0; }
 .shell {
   width: min(720px, 100%);
   margin: 0 auto;
-  padding: 48px 24px 96px;
+  padding: 48px 24px 64px;
 }
 
 .shell-wide {
@@ -46,10 +46,25 @@ p, h1, h2 { margin: 0; }
 .stepper {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
+}
+
+.stepper-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.stepper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .step.on { color: var(--ink); }
@@ -57,16 +72,6 @@ p, h1, h2 { margin: 0; }
 .step-panel {
   display: grid;
   gap: 24px;
-}
-
-.step-footer {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 16px 0;
-  background: linear-gradient(180deg, rgba(246, 246, 246, 0), var(--bg) 28%);
 }
 
 .edit-layout,
@@ -86,22 +91,19 @@ p, h1, h2 { margin: 0; }
     align-items: start;
   }
 
-  .script-layout .script-pane .script {
-    min-height: 520px;
+  .script-pane-fill {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - 160px);
+    gap: 16px;
   }
 
-  .script-side {
-    position: sticky;
-    top: 24px;
-  }
-
-  .script-side .library.compact,
-  .script-side .card {
-    max-height: calc(100vh - 160px);
-  }
-
-  .script-side .card {
-    overflow: auto;
+  .script-pane-fill > .script {
+    flex: 1 1 auto;
+    min-height: 280px;
+    height: auto;
+    overflow-y: auto;
+    resize: none;
   }
 }
 
@@ -290,6 +292,19 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 
 .asset-list, .clip-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
 .asset, .clip { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.asset:first-child, .clip:first-child { border-top: 0; padding-top: 0; }
+.asset-pending {
+  background: var(--soft);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.asset-pending-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
 .asset audio, .card audio { width: 100%; }
 .clip-title { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 
@@ -415,7 +430,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
   .mic select { min-width: 0; }
   .clip-fields, .field.inline { grid-template-columns: 1fr; }
   .episode-list a { align-items: flex-start; }
-  .step-footer { justify-content: stretch; }
-  .step-footer .btn { flex: 1; }
+  .stepper-actions { width: 100%; }
+  .stepper-actions .btn { flex: 1; }
   .script-readonly { min-height: 280px; }
 }

@@ -7,6 +7,10 @@ const EQ_PRESETS = ['flat', 'voice', 'lowcut', 'podcast'];
 
 function assetOut(array $row): array
 {
+    $transcript = isset($row['transcript_text']) && is_string($row['transcript_text']) ? $row['transcript_text'] : null;
+    if ($transcript !== null && trim($transcript) === '') {
+        $transcript = null;
+    }
     return [
         'id' => (int) $row['id'],
         'episodeId' => (int) $row['episode_id'],
@@ -17,6 +21,7 @@ function assetOut(array $row): array
         'durationMs' => $row['duration_ms'] !== null ? (int) $row['duration_ms'] : null,
         'source' => $row['source'],
         'prompt' => $row['prompt'],
+        'transcriptText' => $transcript,
         'createdAt' => $row['created_at'],
     ];
 }
@@ -374,6 +379,11 @@ function appendTranscript(string $script, string $text): string
     return rtrim($script) . "\n\n\n" . $text;
 }
 
+function saveAssetTranscript(int $assetId, string $text): void
+{
+    db()->prepare('UPDATE assets SET transcript_text = ? WHERE id = ?')->execute([$text, $assetId]);
+}
+
 function transcribeAsset(int $episodeId, int $assetId): array
 {
     $episode = loadEpisodeRow($episodeId);
@@ -382,9 +392,15 @@ function transcribeAsset(int $episodeId, int $assetId): array
     if (!in_array($asset['kind'], ['take', 'performance'], true)) {
         fail('Only recordings can be transcribed into the script', 400);
     }
-    $text = transcribeFile(absoluteStored($asset['file_path']), (string) $asset['mime']);
-    if ($text === '') {
-        fail('Transcription was empty', 502);
+    $stored = isset($asset['transcript_text']) && is_string($asset['transcript_text']) ? trim($asset['transcript_text']) : '';
+    if ($stored !== '') {
+        $text = $stored;
+    } else {
+        $text = transcribeFile(absoluteStored($asset['file_path']), (string) $asset['mime']);
+        if ($text === '') {
+            fail('Transcription was empty', 502);
+        }
+        saveAssetTranscript($assetId, $text);
     }
     $fresh = loadEpisodeRow($episodeId);
     $script = appendTranscript((string) $fresh['script_text'], $text);

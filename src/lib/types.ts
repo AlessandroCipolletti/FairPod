@@ -12,7 +12,14 @@ export type Asset = {
   durationMs: number | null
   source: string | null
   prompt: string | null
+  transcriptText: string | null
   createdAt: string
+}
+
+export type PendingAsset = {
+  id: string
+  label: string
+  durationMs?: number
 }
 
 export type Clip = {

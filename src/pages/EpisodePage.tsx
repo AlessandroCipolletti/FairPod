@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { GeneratePanel } from '../components/GeneratePanel'
 import { Library } from '../components/Library'
 import { MicSelect, useMicrophone } from '../components/MicSelect'
-import { PublishPanel } from '../components/PublishPanel'
+import { PublishPanel, type PublishNav } from '../components/PublishPanel'
 import { RecorderButton } from '../components/RecorderButton'
 import { TimelineEditor } from '../components/TimelineEditor'
 import {
@@ -19,7 +19,7 @@ import {
 } from '../lib/api'
 import { formatClock, probeDuration } from '../lib/audio'
 import { downloadBlob, encodeWav, renderTimeline, timelineDuration } from '../lib/mix'
-import type { Asset, Clip, Episode, EqPreset } from '../lib/types'
+import type { Asset, Clip, Episode, EqPreset, PendingAsset } from '../lib/types'
 
 type DraftStep = 'script' | 'edit'
 
@@ -28,6 +28,7 @@ type QueuedTake = {
   blob: Blob
   durationMs: number
   filename: string
+  label: string
 }
 
 function signature(script: string, timeline: Clip[], preset: EqPreset) {
@@ -59,10 +60,15 @@ export function EpisodePage() {
   const [recording, setRecording] = useState(false)
   const [takeQueueCount, setTakeQueueCount] = useState(0)
   const [takeProcessing, setTakeProcessing] = useState(false)
+  const [pendingTakes, setPendingTakes] = useState<PendingAsset[]>([])
+  const [publishNav, setPublishNav] = useState<PublishNav | null>(null)
+  const onPublishNavChange = useCallback((nav: PublishNav | null) => setPublishNav(nav), [])
   const saved = useRef('')
   const hold = useRef(false)
   const takeQueue = useRef<QueuedTake[]>([])
   const takeDrain = useRef(false)
+  const episodeRef = useRef(episode)
+  episodeRef.current = episode
   const draft = useRef({ script: '', timeline: [] as Clip[], preset: 'flat' as EqPreset })
   // While takes are draining, draft.current is updated only by adopt/flush so a stale
   // React render cannot overwrite a transcript that just arrived from the server.
@@ -70,6 +76,27 @@ export function EpisodePage() {
     draft.current = { script, timeline, preset }
   }
   const takesPending = takeProcessing || takeQueueCount > 0
+
+  function maxTakeSeq(next: Episode | null | undefined) {
+    return next?.assets.filter((asset) => asset.kind === 'take').reduce((max, asset) => Math.max(max, asset.seq), 0) ?? 0
+  }
+
+  function syncPendingTakes(baseSeq = maxTakeSeq(episodeRef.current)) {
+    // Queue is newest-first for the UI; oldest is processed first and becomes baseSeq+1.
+    const queued = takeQueue.current.length
+    takeQueue.current = takeQueue.current.map((item, index) => ({
+      ...item,
+      label: `Take (saving) ${baseSeq + (queued - index)}`,
+    }))
+    setPendingTakes(
+      takeQueue.current.map((item) => ({
+        id: item.id,
+        label: item.label,
+        durationMs: item.durationMs,
+      })),
+    )
+    setTakeQueueCount(takeQueue.current.length)
+  }
 
   function adopt(next: Episode, markSaved = false) {
     const nextTimeline = next.timeline ?? []
@@ -79,6 +106,7 @@ export function EpisodePage() {
     setScript(next.scriptText)
     setTimeline(nextTimeline)
     setPreset(nextPreset)
+    if (takeQueue.current.length > 0) syncPendingTakes(maxTakeSeq(next))
     if (markSaved) saved.current = signature(next.scriptText, nextTimeline, nextPreset)
   }
 
@@ -153,13 +181,17 @@ export function EpisodePage() {
   }
 
   function enqueueTake(blob: Blob, durationMs: number, filename: string) {
-    takeQueue.current.push({
-      id: crypto.randomUUID(),
-      blob,
-      durationMs,
-      filename,
-    })
-    setTakeQueueCount(takeQueue.current.length)
+    takeQueue.current = [
+      {
+        id: crypto.randomUUID(),
+        blob,
+        durationMs,
+        filename,
+        label: 'Take (saving)',
+      },
+      ...takeQueue.current,
+    ]
+    syncPendingTakes()
     setError('')
     setRetry(null)
     void drainTakeQueue()
@@ -174,29 +206,35 @@ export function EpisodePage() {
       // Save any manual script edits once before the queue starts writing transcripts.
       await flush()
       while (takeQueue.current.length > 0) {
-        const item = takeQueue.current[0]
-        setTakeQueueCount(takeQueue.current.length)
+        // Process oldest first so transcripts stay in recording order.
+        const item = takeQueue.current[takeQueue.current.length - 1]
+        syncPendingTakes()
         try {
           // Do not PATCH script between takes — the server already holds the accumulated text.
-          let next = await uploadAsset(episode.id, item.blob, 'take', item.durationMs, item.filename)
+          const episodeId = episodeRef.current?.id
+          if (!episodeId) throw new Error('Episode not loaded')
+          let next = await uploadAsset(episodeId, item.blob, 'take', item.durationMs, item.filename)
           next = await withDurations(next)
           const take = [...next.assets].reverse().find((asset) => asset.kind === 'take')
           if (!take) throw new Error('The take was not saved')
-          next = await transcribeAsset(episode.id, take.id)
+          next = await transcribeAsset(episodeId, take.id)
+          takeQueue.current = takeQueue.current.filter((entry) => entry.id !== item.id)
           adopt(next, true)
-          takeQueue.current.shift()
-          setTakeQueueCount(takeQueue.current.length)
         } catch (err) {
-          takeQueue.current.shift()
-          setTakeQueueCount(takeQueue.current.length)
+          takeQueue.current = takeQueue.current.filter((entry) => entry.id !== item.id)
           setError(err instanceof Error ? err.message : 'Could not save the take')
           try {
-            const fresh = await getEpisode(episode.id)
-            adopt(fresh, true)
-            const take = [...fresh.assets].reverse().find((asset) => asset.kind === 'take')
-            if (take) setRetry({ label: 'Retry transcription', kind: 'transcribe', assetId: take.id })
+            const episodeId = episodeRef.current?.id
+            if (episodeId) {
+              const fresh = await getEpisode(episodeId)
+              adopt(fresh, true)
+              const take = [...fresh.assets].reverse().find((asset) => asset.kind === 'take')
+              if (take) setRetry({ label: 'Retry transcription', kind: 'transcribe', assetId: take.id })
+            } else {
+              syncPendingTakes()
+            }
           } catch {
-            /* keep the visible error */
+            syncPendingTakes()
           }
         }
       }
@@ -204,7 +242,7 @@ export function EpisodePage() {
       hold.current = false
       takeDrain.current = false
       setTakeProcessing(false)
-      setTakeQueueCount(takeQueue.current.length)
+      syncPendingTakes()
     }
   }
 
@@ -327,9 +365,53 @@ export function EpisodePage() {
 
       {episode.status !== 'published' ? (
         <nav className="stepper" aria-label="Episode steps">
-          <span className={activeStep === 'script' ? 'step on' : 'step'}>1. Script</span>
-          <span className={activeStep === 'edit' ? 'step on' : 'step'}>2. Edit</span>
-          <span className={activeStep === 'publish' ? 'step on' : 'step'}>3. Publish</span>
+          <div className="stepper-steps">
+            <span className={activeStep === 'script' ? 'step on' : 'step'}>1. Script</span>
+            <span className={activeStep === 'edit' ? 'step on' : 'step'}>2. Edit</span>
+            <span className={activeStep === 'publish' ? 'step on' : 'step'}>3. Publish</span>
+          </div>
+          <div className="stepper-actions">
+            {activeStep === 'script' ? (
+              <button
+                className="btn primary"
+                type="button"
+                disabled={recording || takesPending || !script.trim()}
+                onClick={() => goStep('edit')}
+              >
+                {takesPending ? 'Waiting for takes…' : 'Continue to editing'}
+              </button>
+            ) : null}
+            {activeStep === 'edit' ? (
+              <>
+                <button className="btn ghost" type="button" disabled={busy || recording} onClick={() => goStep('script')}>
+                  Back
+                </button>
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={busy || recording || !episode.hasMaster || episode.masterStale}
+                  onClick={() => void continueToPublish()}
+                >
+                  Continue to publish
+                </button>
+              </>
+            ) : null}
+            {activeStep === 'publish' && publishNav ? (
+              <>
+                <button className="btn ghost" type="button" disabled={publishNav.busy} onClick={publishNav.back}>
+                  Back
+                </button>
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={!publishNav.canPublish}
+                  onClick={publishNav.publish}
+                >
+                  {publishNav.publishLabel}
+                </button>
+              </>
+            ) : null}
+          </div>
         </nav>
       ) : null}
 
@@ -362,6 +444,7 @@ export function EpisodePage() {
       ) : episode.status === 'ready' ? (
         <PublishPanel
           episode={episode}
+          onNavChange={onPublishNavChange}
           onChange={(next) => {
             adopt(next, true)
             if (next.status === 'draft') goStep('edit')
@@ -370,7 +453,7 @@ export function EpisodePage() {
       ) : draftStep === 'script' ? (
         <div className="step-panel">
           <div className="script-layout">
-            <section className="card stack script-pane">
+            <section className="card stack script-pane script-pane-fill">
               <div className="section-head">
                 <div>
                   <p className="eyebrow">Step 1</p>
@@ -419,22 +502,12 @@ export function EpisodePage() {
                 kinds={['take']}
                 busy={busy || takesPending}
                 compact
+                pendingItems={pendingTakes}
                 onChange={keepDraft}
                 onTranscribe={(asset) => void transcribe(asset)}
               />
             </aside>
           </div>
-
-          <footer className="step-footer">
-            <button
-              className="btn primary"
-              type="button"
-              disabled={recording || takesPending || !script.trim()}
-              onClick={() => goStep('edit')}
-            >
-              {takesPending ? 'Waiting for takes…' : 'Continue to editing'}
-            </button>
-          </footer>
         </div>
       ) : (
         <div className="step-panel">
@@ -507,20 +580,6 @@ export function EpisodePage() {
               Export master
             </button>
           </section>
-
-          <footer className="step-footer">
-            <button className="btn ghost" type="button" disabled={busy || recording} onClick={() => goStep('script')}>
-              Back
-            </button>
-            <button
-              className="btn primary"
-              type="button"
-              disabled={busy || recording || !episode.hasMaster || episode.masterStale}
-              onClick={() => void continueToPublish()}
-            >
-              Continue to publish
-            </button>
-          </footer>
         </div>
       )}
     </main>

@@ -1,18 +1,36 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { coverUrl, mediaUrl, patchEpisode, publishEpisode, reopenEpisode, uploadAsset } from '../lib/api'
 import { buildStillVideo, videoFilename } from '../lib/video'
 import type { Episode } from '../lib/types'
 
-export function PublishPanel({ episode, onChange }: { episode: Episode; onChange: (episode: Episode) => void }) {
+export type PublishNav = {
+  busy: boolean
+  canPublish: boolean
+  publishLabel: string
+  back: () => void
+  publish: () => void
+}
+
+export function PublishPanel({
+  episode,
+  onChange,
+  onNavChange,
+}: {
+  episode: Episode
+  onChange: (episode: Episode) => void
+  onNavChange?: (nav: PublishNav | null) => void
+}) {
   const [title, setTitle] = useState(episode.title ?? '')
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const master = episode.assets.find((asset) => asset.kind === 'master')
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
   async function saveTitle() {
     try {
-      onChange(await patchEpisode(episode.id, { title }))
+      onChangeRef.current(await patchEpisode(episode.id, { title }))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the title')
     }
@@ -22,7 +40,7 @@ export function PublishPanel({ episode, onChange }: { episode: Episode; onChange
     setError('')
     setBusy(true)
     try {
-      onChange(await uploadAsset(episode.id, file, 'cover', undefined, file.name))
+      onChangeRef.current(await uploadAsset(episode.id, file, 'cover', undefined, file.name))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the cover')
     } finally {
@@ -34,7 +52,7 @@ export function PublishPanel({ episode, onChange }: { episode: Episode; onChange
     setBusy(true)
     setError('')
     try {
-      onChange(await reopenEpisode(episode.id))
+      onChangeRef.current(await reopenEpisode(episode.id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reopen the episode')
     } finally {
@@ -63,7 +81,7 @@ export function PublishPanel({ episode, onChange }: { episode: Episode; onChange
       const video = await buildStillVideo(await imageResponse.blob(), await audioResponse.blob(), master.durationMs ?? undefined)
       setStatus('Uploading to YouTube…')
       const next = await publishEpisode(episode.id, video, title.trim(), videoFilename(video))
-      onChange(next)
+      onChangeRef.current(next)
       setStatus('Published.')
     } catch (err) {
       setStatus('')
@@ -72,6 +90,23 @@ export function PublishPanel({ episode, onChange }: { episode: Episode; onChange
       setBusy(false)
     }
   }
+
+  const actionsRef = useRef({ back, publish })
+  actionsRef.current = { back, publish }
+
+  const canPublish = !busy && !episode.masterStale && Boolean(master) && episode.hasCover && Boolean(title.trim())
+  const publishLabel = error ? 'Retry publish' : 'Publish to YouTube'
+
+  useEffect(() => {
+    onNavChange?.({
+      busy,
+      canPublish,
+      publishLabel,
+      back: () => actionsRef.current.back(),
+      publish: () => actionsRef.current.publish(),
+    })
+    return () => onNavChange?.(null)
+  }, [busy, canPublish, publishLabel, onNavChange])
 
   return (
     <div className="step-panel">
@@ -102,14 +137,6 @@ export function PublishPanel({ episode, onChange }: { episode: Episode; onChange
         {status ? <p className="muted">{status}</p> : null}
         {error ? <p className="error">{error}</p> : null}
       </section>
-      <footer className="step-footer">
-        <button className="btn ghost" type="button" disabled={busy} onClick={() => void back()}>
-          Back
-        </button>
-        <button className="btn primary" type="button" disabled={busy || episode.masterStale || !master || !episode.hasCover} onClick={() => void publish()}>
-          {error ? 'Retry publish' : 'Publish to YouTube'}
-        </button>
-      </footer>
     </div>
   )
 }
