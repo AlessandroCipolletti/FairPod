@@ -1,0 +1,10 @@
+if ! npm run ci; then
+  echo ""
+  echo "================================================================================"
+  echo "✖ PRE-COMMIT BLOCKED: 'npm run ci' failed (typecheck or lint)."
+  echo "  Please fix the errors reported above before committing."
+  echo "  Tip: run 'npm run lint:fix' to auto-fix lint issues, then re-run 'npm run ci'."
+  echo "================================================================================"
+  echo ""
+  exit 1
+fi

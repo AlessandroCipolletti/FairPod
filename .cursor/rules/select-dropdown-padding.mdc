@@ -1,0 +1,13 @@
+---
+description: Keep select chevrons inset from the right border
+alwaysApply: true
+---
+
+# Select dropdown chevron spacing
+
+Style every `<select>` so the chevron is inset from the right edge:
+
+- `appearance: none`
+- `padding-right: 40px` (more than left padding)
+- custom chevron via `background-image`
+- `background-position: right 12px center`

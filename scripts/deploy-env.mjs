@@ -1,0 +1,43 @@
+import { Client } from 'basic-ftp'
+import { existsSync } from 'node:fs'
+import { loadEnv } from './env.mjs'
+
+const deployEnv = loadEnv('.env.deploy')
+const host = deployEnv.FTP_HOST || ''
+const user = deployEnv.FTP_USER || ''
+const password = deployEnv.FTP_PASSWORD || ''
+const remote = deployEnv.FTP_REMOTE_DIR || ''
+
+if (!host || !user || !password || !remote) {
+  console.error(
+    'Missing FTP settings. Copy .env.deploy.example to .env.deploy and fill in the server login.'
+  )
+  process.exit(1)
+}
+
+if (!existsSync('.env')) {
+  console.error('Missing .env — create it from .env.example before uploading secrets.')
+  process.exit(1)
+}
+
+const client = new Client(30_000)
+try {
+  await client.access({
+    host,
+    user,
+    password,
+    port: Number(deployEnv.FTP_PORT || 21),
+    secure: (() => {
+      const raw = (deployEnv.FTP_SECURE || 'false').trim().toLowerCase()
+      if (raw === 'false' || raw === '') return false
+      if (raw === 'true' || raw === 'explicit') return true
+      if (raw === 'implicit') return 'implicit'
+      return false
+    })(),
+  })
+  await client.ensureDir(remote)
+  await client.uploadFrom('.env', `${remote.replace(/\/$/, '')}/.env`)
+  console.log('Uploaded .env to ' + remote)
+} finally {
+  client.close()
+}

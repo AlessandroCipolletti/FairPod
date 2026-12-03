@@ -1,0 +1,59 @@
+const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/wav']
+
+export function preferredAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined') return ''
+  return MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
+}
+
+export function extensionForMime(mime: string): string {
+  if (mime.includes('mp4') || mime.includes('aac') || mime.includes('m4a')) return 'm4a'
+  if (mime.includes('wav')) return 'wav'
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3'
+  return 'webm'
+}
+
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`
+}
+
+export function formatWhen(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return []
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  return devices.filter((device) => device.kind === 'audioinput')
+}
+
+export async function openMicrophone(deviceId: string): Promise<MediaStream> {
+  const audio: boolean | MediaTrackConstraints = deviceId ? { deviceId: { exact: deviceId } } : true
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio })
+  } catch {
+    if (!deviceId) throw new Error('Microphone permission was denied')
+    return navigator.mediaDevices.getUserMedia({ audio: true })
+  }
+}
+
+export function probeDuration(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    const audio = new Audio()
+    audio.preload = 'metadata'
+    audio.src = url
+    audio.onloadedmetadata = () => {
+      resolve(Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : 0)
+    }
+    audio.onerror = () => resolve(0)
+  })
+}
