@@ -41,6 +41,21 @@ const readSecure = () => {
   fail('FTP_SECURE must be false, true, or implicit.')
 }
 
+const readSecureOptions = (secure) => {
+  if (!secure) return undefined
+  const raw = (process.env.FTP_TLS_REJECT_UNAUTHORIZED || 'true').trim().toLowerCase()
+  if (raw === 'true' || raw === '') return undefined
+  if (raw === 'false') return { rejectUnauthorized: false }
+  fail('FTP_TLS_REJECT_UNAUTHORIZED must be true or false.')
+}
+
+const accessOptions = ({ host, port, user, password, secure }) => {
+  const options = { host, port, user, password, secure }
+  const secureOptions = readSecureOptions(secure)
+  if (secureOptions) options.secureOptions = secureOptions
+  return options
+}
+
 const readRemoteDir = () => {
   const raw = (process.env.FTP_REMOTE_DIR || '').trim().replace(/\\/g, '/')
   const parts = raw.split('/').filter(Boolean)
@@ -74,7 +89,16 @@ const build = () => {
 
 const connect = async (options) => {
   const client = new Client(120_000)
-  await client.access(options)
+  try {
+    await client.access(options)
+  } catch (error) {
+    if (error?.code === 'ERR_TLS_CERT_ALTNAME_INVALID') {
+      fail(
+        `FTP TLS certificate does not match FTP_HOST (${options.host}). Use the hostname on the certificate, or set FTP_TLS_REJECT_UNAUTHORIZED=false in .env.deploy for shared hosting.`
+      )
+    }
+    throw error
+  }
   return client
 }
 
@@ -170,7 +194,7 @@ const uploadFiles = async (options, remotePath, files, parallel) => {
 }
 
 const upload = async ({ host, port, user, password, secure, remoteDir, parallel }) => {
-  const options = { host, port, user, password, secure }
+  const options = accessOptions({ host, port, user, password, secure })
   const client = await connect(options)
   let remotePath
   let files

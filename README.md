@@ -55,6 +55,7 @@ Used only by `npm run bad`, `npm run deploy`, and `npm run deploy:env`. Copy `.e
 | `FTP_REMOTE_DIR` | Directory on the server, such as `/public_html/fairpod` or `/www/studio`. |
 | `FTP_PORT` | Usually `21`. |
 | `FTP_SECURE` | `true` for FTPS. Set `false` if the host only allows plain FTP. |
+| `FTP_TLS_REJECT_UNAUTHORIZED` | Optional. Set `false` when the FTP host is a custom domain but the TLS certificate belongs to the hosting provider. Default `true`. |
 | `FTP_PARALLEL` | Optional. Parallel uploads from `1` to `8`. Default `4`. |
 
 The public URL is the domain of that hosting account plus `APP_BASE_PATH`. Example: host files in `/public_html/fairpod`, set both base paths to `/fairpod/`, and the site is `https://example.com/fairpod/`. Another person cloning this repo puts their own host, directory, and path here. Nothing in the code is tied to one domain.

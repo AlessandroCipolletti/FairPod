@@ -20,21 +20,42 @@ if (!existsSync('.env')) {
   process.exit(1)
 }
 
+const secure = (() => {
+  const raw = (deployEnv.FTP_SECURE || 'false').trim().toLowerCase()
+  if (raw === 'false' || raw === '') return false
+  if (raw === 'true' || raw === 'explicit') return true
+  if (raw === 'implicit') return 'implicit'
+  return false
+})()
+
+const access = {
+  host,
+  user,
+  password,
+  port: Number(deployEnv.FTP_PORT || 21),
+  secure,
+}
+
+if (secure) {
+  const rejectUnauthorized = (deployEnv.FTP_TLS_REJECT_UNAUTHORIZED || 'true').trim().toLowerCase()
+  if (rejectUnauthorized === 'false') {
+    access.secureOptions = { rejectUnauthorized: false }
+  }
+}
+
 const client = new Client(30_000)
 try {
-  await client.access({
-    host,
-    user,
-    password,
-    port: Number(deployEnv.FTP_PORT || 21),
-    secure: (() => {
-      const raw = (deployEnv.FTP_SECURE || 'false').trim().toLowerCase()
-      if (raw === 'false' || raw === '') return false
-      if (raw === 'true' || raw === 'explicit') return true
-      if (raw === 'implicit') return 'implicit'
-      return false
-    })(),
-  })
+  try {
+    await client.access(access)
+  } catch (error) {
+    if (error?.code === 'ERR_TLS_CERT_ALTNAME_INVALID') {
+      console.error(
+        `FTP TLS certificate does not match FTP_HOST (${host}). Use the hostname on the certificate, or set FTP_TLS_REJECT_UNAUTHORIZED=false in .env.deploy for shared hosting.`
+      )
+      process.exit(1)
+    }
+    throw error
+  }
   await client.ensureDir(remote)
   await client.uploadFrom('.env', `${remote.replace(/\/$/, '')}/.env`)
   console.log('Uploaded .env to ' + remote)
