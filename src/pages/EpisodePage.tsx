@@ -32,8 +32,12 @@ type QueuedTake = {
   label: string
 }
 
-function signature(script: string, timeline: Clip[], preset: EqPreset) {
-  return JSON.stringify({ script, timeline, preset })
+function defaultEpisodeTitle(id: number) {
+  return `${id} - `
+}
+
+function signature(title: string, script: string, timeline: Clip[], preset: EqPreset) {
+  return JSON.stringify({ title, script, timeline, preset })
 }
 
 function stepKey(id: number) {
@@ -56,6 +60,7 @@ export function EpisodePage() {
   const episodeId = Number(params.id)
   const mic = useMicrophone()
   const [episode, setEpisode] = useState<Episode | null>(null)
+  const [title, setTitle] = useState('')
   const [script, setScript] = useState('')
   const [timeline, setTimeline] = useState<Clip[]>([])
   const [preset, setPreset] = useState<EqPreset>('flat')
@@ -78,11 +83,11 @@ export function EpisodePage() {
   const chromeRef = useRef<HTMLDivElement>(null)
   const episodeRef = useRef(episode)
   episodeRef.current = episode
-  const draft = useRef({ script: '', timeline: [] as Clip[], preset: 'flat' as EqPreset })
+  const draft = useRef({ title: '', script: '', timeline: [] as Clip[], preset: 'flat' as EqPreset })
   // While takes are draining, draft.current is updated only by adopt/flush so a stale
   // React render cannot overwrite a transcript that just arrived from the server.
   if (!takeDrain.current) {
-    draft.current = { script, timeline, preset }
+    draft.current = { title, script, timeline, preset }
   }
   const takesPending = takeProcessing || takeQueueCount > 0
 
@@ -111,13 +116,15 @@ export function EpisodePage() {
     (next: Episode, markSaved = false) => {
       const nextTimeline = next.timeline ?? []
       const nextPreset = next.eq?.preset ?? 'flat'
-      draft.current = { script: next.scriptText, timeline: nextTimeline, preset: nextPreset }
+      const nextTitle = next.title?.trim() ? next.title : defaultEpisodeTitle(next.id)
+      draft.current = { title: nextTitle, script: next.scriptText, timeline: nextTimeline, preset: nextPreset }
       setEpisode(next)
+      setTitle(nextTitle)
       setScript(next.scriptText)
       setTimeline(nextTimeline)
       setPreset(nextPreset)
       if (takeQueue.current.length > 0) syncPendingTakes(maxTakeSeq(next))
-      if (markSaved) saved.current = signature(next.scriptText, nextTimeline, nextPreset)
+      if (markSaved) saved.current = signature(nextTitle, next.scriptText, nextTimeline, nextPreset)
     },
     [syncPendingTakes],
   )
@@ -172,31 +179,36 @@ export function EpisodePage() {
 
   useEffect(() => {
     if (!episode || episode.status !== 'draft' || busy || recording || hold.current || takeDrain.current) return
-    const sig = signature(script, timeline, preset)
+    const sig = signature(title, script, timeline, preset)
     if (sig === saved.current) return
     const timer = window.setTimeout(() => {
       if (hold.current || takeDrain.current) return
-      patchEpisode(episode.id, { scriptText: script, timeline, eq: { preset } })
+      const nextTitle = title.trim() === '' ? defaultEpisodeTitle(episode.id) : title
+      patchEpisode(episode.id, { title: nextTitle, scriptText: script, timeline, eq: { preset } })
         .then((next) => {
-          saved.current = sig
+          saved.current = signature(nextTitle, script, timeline, preset)
+          setTitle(next.title ?? nextTitle)
           setEpisode(next)
         })
         .catch((err: Error) => setError(err.message))
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [script, timeline, preset, busy, recording, episode, takeProcessing])
+  }, [title, script, timeline, preset, busy, recording, episode, takeProcessing])
 
   async function flush() {
     if (!episode || episode.status !== 'draft') return
     const current = draft.current
-    const sig = signature(current.script, current.timeline, current.preset)
+    const nextTitle = current.title.trim() === '' ? defaultEpisodeTitle(episode.id) : current.title
+    const sig = signature(nextTitle, current.script, current.timeline, current.preset)
     if (sig === saved.current) return
     const next = await patchEpisode(episode.id, {
+      title: nextTitle,
       scriptText: current.script,
       timeline: current.timeline,
       eq: { preset: current.preset },
     })
     saved.current = sig
+    setTitle(next.title ?? nextTitle)
     setEpisode(next)
   }
 
@@ -214,7 +226,7 @@ export function EpisodePage() {
   function keepDraft(next: Episode) {
     setEpisode(next)
     setTimeline(next.timeline ?? [])
-    saved.current = signature(draft.current.script, next.timeline ?? [], draft.current.preset)
+    saved.current = signature(draft.current.title, draft.current.script, next.timeline ?? [], draft.current.preset)
   }
 
   function enqueueTake(blob: Blob, durationMs: number, filename: string) {
@@ -583,6 +595,16 @@ export function EpisodePage() {
                 <p className="muted">
                   Draft the episode in text, or record intermediate takes that transcribe into the script.
                 </p>
+                <label className="field">
+                  <span>Episode title</span>
+                  <input
+                    type="text"
+                    value={title}
+                    disabled={takesPending}
+                    onChange={(event) => setTitle(event.target.value)}
+                    placeholder={defaultEpisodeTitle(episode.id)}
+                  />
+                </label>
                 {mic.error ? <p className="error">{mic.error}</p> : null}
                 <textarea
                   className={takesPending ? 'script script-readonly' : 'script'}

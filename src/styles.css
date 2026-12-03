@@ -94,6 +94,7 @@ p, h1, h2 { margin: 0; }
   .shell-wide.shell-script .card.stack.script-pane-fill > .section-head,
   .shell-wide.shell-script .card.stack.script-pane-fill > .muted,
   .shell-wide.shell-script .card.stack.script-pane-fill > .error,
+  .shell-wide.shell-script .card.stack.script-pane-fill > .field,
   .shell-wide.shell-script .card.stack.script-pane-fill > .record-row {
     flex: 0 0 auto;
   }
@@ -176,6 +177,7 @@ p, h1, h2 { margin: 0; }
   .card.stack.script-pane-fill > .section-head,
   .card.stack.script-pane-fill > .muted,
   .card.stack.script-pane-fill > .error,
+  .card.stack.script-pane-fill > .field,
   .card.stack.script-pane-fill > .record-row {
     flex: 0 0 auto;
   }

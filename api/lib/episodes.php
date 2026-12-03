@@ -118,6 +118,11 @@ function listEpisodes(): array
     return $out;
 }
 
+function defaultEpisodeTitle(int $id): string
+{
+    return $id . ' - ';
+}
+
 function createEpisode(): array
 {
     $now = nowIso();
@@ -126,7 +131,9 @@ function createEpisode(): array
          VALUES (NULL, \'draft\', \'\', \'[]\', \'{"preset":"flat"}\', ?, ?)'
     );
     $stmt->execute([$now, $now]);
-    return presentEpisode((int) db()->lastInsertId());
+    $id = (int) db()->lastInsertId();
+    db()->prepare('UPDATE episodes SET title = ? WHERE id = ?')->execute([defaultEpisodeTitle($id), $id]);
+    return presentEpisode($id);
 }
 
 function updateEpisode(int $id, array $body): array
@@ -135,8 +142,8 @@ function updateEpisode(int $id, array $body): array
     $fields = [];
     if (array_key_exists('title', $body)) {
         assertNotPublished($row);
-        $title = trim((string) $body['title']);
-        $fields['title'] = $title === '' ? null : $title;
+        $title = (string) $body['title'];
+        $fields['title'] = trim($title) === '' ? defaultEpisodeTitle($id) : $title;
     }
     if (array_key_exists('scriptText', $body) || array_key_exists('timeline', $body) || array_key_exists('eq', $body)) {
         assertDraft($row);

@@ -28,6 +28,10 @@ export function PublishPanel({
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
+  useEffect(() => {
+    setTitle(episode.title ?? '')
+  }, [episode.id, episode.title])
+
   async function saveTitle() {
     try {
       onChangeRef.current(await patchEpisode(episode.id, { title }))
