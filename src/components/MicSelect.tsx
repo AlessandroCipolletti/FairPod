@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { listMicrophones } from '../lib/audio'
+import { listMicrophones, podcastAudioConstraints } from '../lib/audio'
 
 const STORAGE_KEY = 'fairpod.micId'
 
@@ -30,7 +30,7 @@ export function useMicrophone() {
   async function enable() {
     setError('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: podcastAudioConstraints() })
       stream.getTracks().forEach((track) => track.stop())
       const found = await refresh()
       if (!deviceId && found[0]?.deviceId) {

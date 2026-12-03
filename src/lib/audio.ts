@@ -36,13 +36,34 @@ export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
   return devices.filter((device) => device.kind === 'audioinput')
 }
 
+/** Capture settings for speech. Browser AGC is off — it often makes the first seconds louder. */
+export function podcastAudioConstraints(deviceId = ''): MediaTrackConstraints {
+  const audio: MediaTrackConstraints = {
+    channelCount: 1,
+    autoGainControl: false,
+    echoCancellation: false,
+    noiseSuppression: false,
+  }
+  if (deviceId) audio.deviceId = { exact: deviceId }
+  return audio
+}
+
 export async function openMicrophone(deviceId: string): Promise<MediaStream> {
-  const audio: boolean | MediaTrackConstraints = deviceId ? { deviceId: { exact: deviceId } } : true
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio })
+    return await navigator.mediaDevices.getUserMedia({ audio: podcastAudioConstraints(deviceId) })
   } catch {
     if (!deviceId) throw new Error('Microphone permission was denied')
-    return navigator.mediaDevices.getUserMedia({ audio: true })
+    // Fallback if a driver rejects exact deviceId or a constraint.
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...podcastAudioConstraints(),
+          ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
+        },
+      })
+    } catch {
+      return navigator.mediaDevices.getUserMedia({ audio: true })
+    }
   }
 }
 

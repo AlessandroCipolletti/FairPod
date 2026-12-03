@@ -29,30 +29,65 @@ export function RecorderButton({
   const chunksRef = useRef<Blob[]>([])
   const startedRef = useRef(0)
   const timerRef = useRef<number | null>(null)
+  const inputStreamRef = useRef<MediaStream | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
 
   useEffect(() => {
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current)
-      recorderRef.current?.stream.getTracks().forEach((track) => track.stop())
+      cleanupCapture()
     }
   }, [])
+
+  function cleanupCapture() {
+    recorderRef.current?.stream.getTracks().forEach((track) => track.stop())
+    inputStreamRef.current?.getTracks().forEach((track) => track.stop())
+    inputStreamRef.current = null
+    const context = audioContextRef.current
+    audioContextRef.current = null
+    if (context) void context.close()
+  }
 
   async function start() {
     setError('')
     try {
-      const stream = await openMicrophone(deviceId)
+      const input = await openMicrophone(deviceId)
+      inputStreamRef.current = input
+
+      // Mild compression keeps level steadier without browser AGC pumping.
+      const context = new AudioContext()
+      audioContextRef.current = context
+      if (context.state === 'suspended') await context.resume()
+      const source = context.createMediaStreamSource(input)
+      const highpass = context.createBiquadFilter()
+      highpass.type = 'highpass'
+      highpass.frequency.value = 70
+      const compressor = context.createDynamicsCompressor()
+      compressor.threshold.value = -26
+      compressor.knee.value = 12
+      compressor.ratio.value = 3
+      compressor.attack.value = 0.005
+      compressor.release.value = 0.2
+      const makeup = context.createGain()
+      makeup.gain.value = 1.15
+      const destination = context.createMediaStreamDestination()
+      source.connect(highpass)
+      highpass.connect(compressor)
+      compressor.connect(makeup)
+      makeup.connect(destination)
+
       const mime = preferredAudioMime()
-      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
+      const recorder = new MediaRecorder(destination.stream, mime ? { mimeType: mime } : undefined)
       chunksRef.current = []
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunksRef.current.push(event.data)
       }
       recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop())
         const type = recorder.mimeType || mime || 'audio/webm'
         const blob = new Blob(chunksRef.current, { type })
         const durationMs = Date.now() - startedRef.current
         const filename = `recording.${extensionForMime(type)}`
+        cleanupCapture()
         onComplete(blob, durationMs, filename)
       }
       recorderRef.current = recorder
@@ -65,6 +100,7 @@ export function RecorderButton({
         setElapsed(Date.now() - startedRef.current)
       }, 200)
     } catch (err) {
+      cleanupCapture()
       setError(err instanceof Error ? err.message : 'Could not start recording')
     }
   }
