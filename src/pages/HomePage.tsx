@@ -74,9 +74,14 @@ export function HomePage({ onLock }: { onLock: () => void }) {
         <Link to="/" className="brand">
           FairPod
         </Link>
-        <button className="btn ghost small" type="button" onClick={() => void lock()}>
-          Lock
-        </button>
+        <div className="topbar-actions">
+          <button className="btn ghost small danger-quiet" type="button" disabled={busy} onClick={() => setWipeStep(1)}>
+            Delete database
+          </button>
+          <button className="btn ghost small" type="button" onClick={() => void lock()}>
+            Lock
+          </button>
+        </div>
       </header>
       <div className="page-head">
         <div>
@@ -106,11 +111,6 @@ export function HomePage({ onLock }: { onLock: () => void }) {
           </li>
         ))}
       </ul>
-      <div className="danger-zone">
-        <button className="btn danger solid" type="button" disabled={busy} onClick={() => setWipeStep(1)}>
-          Delete database
-        </button>
-      </div>
       {pendingDelete ? (
         <ConfirmDialog
           title="Delete this episode?"

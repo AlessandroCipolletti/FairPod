@@ -514,7 +514,22 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .mic select { min-width: 220px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-.danger-zone { display: flex; justify-content: center; margin-top: 16px; }
+.topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.btn.danger-quiet {
+  color: var(--muted);
+  border-color: transparent;
+  background: transparent;
+}
+.btn.danger-quiet:hover:not(:disabled) {
+  color: var(--danger);
+  background: #fdf6f5;
+  border-color: #f0d4d1;
+}
 .btn.danger.solid { background: var(--danger); color: #fff; border-color: transparent; }
 .btn.danger.solid:hover:not(:disabled) { background: #9a1e15; }
 .modal-backdrop {
