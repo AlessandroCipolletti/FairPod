@@ -69,7 +69,8 @@ p, h1, h2 { margin: 0; }
   background: linear-gradient(180deg, rgba(246, 246, 246, 0), var(--bg) 28%);
 }
 
-.edit-layout {
+.edit-layout,
+.script-layout {
   display: grid;
   gap: 24px;
 }
@@ -79,9 +80,33 @@ p, h1, h2 { margin: 0; }
     grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
     align-items: start;
   }
+
+  .script-layout {
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.75fr);
+    align-items: start;
+  }
+
+  .script-layout .script-pane .script {
+    min-height: 520px;
+  }
+
+  .script-side {
+    position: sticky;
+    top: 24px;
+  }
+
+  .script-side .library.compact,
+  .script-side .card {
+    max-height: calc(100vh - 160px);
+  }
+
+  .script-side .card {
+    overflow: auto;
+  }
 }
 
-.edit-side {
+.edit-side,
+.script-side {
   display: grid;
   gap: 24px;
 }
@@ -206,7 +231,23 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .btn.rec:hover:not(:disabled) { background: #333; }
 .btn.rec.live:hover:not(:disabled) { background: #9a1e15; }
 
-.recorder { display: flex; align-items: center; gap: 12px; }
+.recorder { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.recorder-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 .timer {
   font-variant-numeric: tabular-nums;
   font-size: 20px;

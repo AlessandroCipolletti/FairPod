@@ -64,7 +64,10 @@ export function Library({
   return (
     <section className={compact ? 'library compact' : 'library stack'}>
       {groups.map((group) => {
-        const items = episode.assets.filter((asset) => group.kinds.includes(asset.kind))
+        const items = episode.assets
+          .filter((asset) => group.kinds.includes(asset.kind))
+          .slice()
+          .reverse()
         return (
           <div key={group.id} className="card">
             <div className="section-head">

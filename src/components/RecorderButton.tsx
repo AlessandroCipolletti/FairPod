@@ -7,6 +7,8 @@ export function RecorderButton({
   deviceId,
   disabled,
   prominent,
+  pending,
+  pendingLabel,
   onRecordingChange,
   onComplete,
 }: {
@@ -15,6 +17,8 @@ export function RecorderButton({
   deviceId: string
   disabled?: boolean
   prominent?: boolean
+  pending?: boolean
+  pendingLabel?: string
   onRecordingChange?: (recording: boolean) => void
   onComplete: (blob: Blob, durationMs: number, filename: string) => void
 }) {
@@ -84,6 +88,12 @@ export function RecorderButton({
       >
         {recording ? liveLabel : label}
       </button>
+      {pending ? (
+        <span className="recorder-pending" role="status" aria-live="polite">
+          <span className="spinner" aria-hidden="true" />
+          {pendingLabel ? <span className="muted">{pendingLabel}</span> : null}
+        </span>
+      ) : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   )

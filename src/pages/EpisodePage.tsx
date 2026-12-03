@@ -23,6 +23,13 @@ import type { Asset, Clip, Episode, EqPreset } from '../lib/types'
 
 type DraftStep = 'script' | 'edit'
 
+type QueuedTake = {
+  id: string
+  blob: Blob
+  durationMs: number
+  filename: string
+}
+
 function signature(script: string, timeline: Clip[], preset: EqPreset) {
   return JSON.stringify({ script, timeline, preset })
 }
@@ -50,18 +57,29 @@ export function EpisodePage() {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [recording, setRecording] = useState(false)
+  const [takeQueueCount, setTakeQueueCount] = useState(0)
+  const [takeProcessing, setTakeProcessing] = useState(false)
   const saved = useRef('')
   const hold = useRef(false)
+  const takeQueue = useRef<QueuedTake[]>([])
+  const takeDrain = useRef(false)
   const draft = useRef({ script: '', timeline: [] as Clip[], preset: 'flat' as EqPreset })
-  draft.current = { script, timeline, preset }
+  // While takes are draining, draft.current is updated only by adopt/flush so a stale
+  // React render cannot overwrite a transcript that just arrived from the server.
+  if (!takeDrain.current) {
+    draft.current = { script, timeline, preset }
+  }
+  const takesPending = takeProcessing || takeQueueCount > 0
 
   function adopt(next: Episode, markSaved = false) {
+    const nextTimeline = next.timeline ?? []
+    const nextPreset = next.eq?.preset ?? 'flat'
+    draft.current = { script: next.scriptText, timeline: nextTimeline, preset: nextPreset }
     setEpisode(next)
     setScript(next.scriptText)
-    setTimeline(next.timeline ?? [])
-    const nextPreset = next.eq?.preset ?? 'flat'
+    setTimeline(nextTimeline)
     setPreset(nextPreset)
-    if (markSaved) saved.current = signature(next.scriptText, next.timeline ?? [], nextPreset)
+    if (markSaved) saved.current = signature(next.scriptText, nextTimeline, nextPreset)
   }
 
   function goStep(next: DraftStep) {
@@ -88,10 +106,11 @@ export function EpisodePage() {
   }, [episodeId])
 
   useEffect(() => {
-    if (!episode || episode.status !== 'draft' || busy || recording || hold.current) return
+    if (!episode || episode.status !== 'draft' || busy || recording || hold.current || takeDrain.current) return
     const sig = signature(script, timeline, preset)
     if (sig === saved.current) return
     const timer = window.setTimeout(() => {
+      if (hold.current || takeDrain.current) return
       patchEpisode(episode.id, { scriptText: script, timeline, eq: { preset } })
         .then((next) => {
           saved.current = sig
@@ -100,7 +119,7 @@ export function EpisodePage() {
         .catch((err: Error) => setError(err.message))
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [script, timeline, preset, busy, recording, episode])
+  }, [script, timeline, preset, busy, recording, episode, takeProcessing])
 
   async function flush() {
     if (!episode || episode.status !== 'draft') return
@@ -133,37 +152,59 @@ export function EpisodePage() {
     saved.current = signature(draft.current.script, next.timeline ?? [], draft.current.preset)
   }
 
-  async function onTake(blob: Blob, durationMs: number, filename: string) {
-    if (!episode) return
-    hold.current = true
-    setBusy(true)
+  function enqueueTake(blob: Blob, durationMs: number, filename: string) {
+    takeQueue.current.push({
+      id: crypto.randomUUID(),
+      blob,
+      durationMs,
+      filename,
+    })
+    setTakeQueueCount(takeQueue.current.length)
     setError('')
     setRetry(null)
-    setStatus('Saving take…')
+    void drainTakeQueue()
+  }
+
+  async function drainTakeQueue() {
+    if (takeDrain.current || !episode) return
+    takeDrain.current = true
+    hold.current = true
+    setTakeProcessing(true)
     try {
+      // Save any manual script edits once before the queue starts writing transcripts.
       await flush()
-      let next = await uploadAsset(episode.id, blob, 'take', durationMs, filename)
-      next = await withDurations(next)
-      const take = [...next.assets].reverse().find((asset) => asset.kind === 'take')
-      setStatus('Transcribing…')
-      if (!take) throw new Error('The take was not saved')
-      next = await transcribeAsset(episode.id, take.id)
-      adopt(next, true)
-      setStatus('')
-    } catch (err) {
-      setStatus('')
-      setError(err instanceof Error ? err.message : 'Could not save the take')
-      try {
-        const fresh = await getEpisode(episode.id)
-        adopt(fresh, true)
-        const take = [...fresh.assets].reverse().find((asset) => asset.kind === 'take')
-        if (take) setRetry({ label: 'Retry transcription', kind: 'transcribe', assetId: take.id })
-      } catch {
-        /* keep the visible error */
+      while (takeQueue.current.length > 0) {
+        const item = takeQueue.current[0]
+        setTakeQueueCount(takeQueue.current.length)
+        try {
+          // Do not PATCH script between takes — the server already holds the accumulated text.
+          let next = await uploadAsset(episode.id, item.blob, 'take', item.durationMs, item.filename)
+          next = await withDurations(next)
+          const take = [...next.assets].reverse().find((asset) => asset.kind === 'take')
+          if (!take) throw new Error('The take was not saved')
+          next = await transcribeAsset(episode.id, take.id)
+          adopt(next, true)
+          takeQueue.current.shift()
+          setTakeQueueCount(takeQueue.current.length)
+        } catch (err) {
+          takeQueue.current.shift()
+          setTakeQueueCount(takeQueue.current.length)
+          setError(err instanceof Error ? err.message : 'Could not save the take')
+          try {
+            const fresh = await getEpisode(episode.id)
+            adopt(fresh, true)
+            const take = [...fresh.assets].reverse().find((asset) => asset.kind === 'take')
+            if (take) setRetry({ label: 'Retry transcription', kind: 'transcribe', assetId: take.id })
+          } catch {
+            /* keep the visible error */
+          }
+        }
       }
     } finally {
       hold.current = false
-      setBusy(false)
+      takeDrain.current = false
+      setTakeProcessing(false)
+      setTakeQueueCount(takeQueue.current.length)
     }
   }
 
@@ -273,7 +314,7 @@ export function EpisodePage() {
   const master = episode.assets.find((asset) => asset.kind === 'master')
   const total = timelineDuration(timeline, episode.assets)
   const activeStep = episode.status === 'published' ? 'done' : episode.status === 'ready' ? 'publish' : draftStep
-  const wide = activeStep === 'edit'
+  const wide = activeStep === 'edit' || activeStep === 'script'
 
   return (
     <main className={wide ? 'shell shell-wide' : 'shell'}>
@@ -292,7 +333,7 @@ export function EpisodePage() {
         </nav>
       ) : null}
 
-      {status ? <p className="status">{status}</p> : null}
+      {status && draftStep !== 'script' ? <p className="status">{status}</p> : null}
       {error ? (
         <p className="error">
           {error}{' '}
@@ -300,7 +341,7 @@ export function EpisodePage() {
             <button
               className="btn danger small"
               type="button"
-              disabled={busy}
+              disabled={busy || takesPending}
               onClick={() => {
                 if (retry.kind === 'export') {
                   void exportMaster()
@@ -328,47 +369,70 @@ export function EpisodePage() {
         />
       ) : draftStep === 'script' ? (
         <div className="step-panel">
-          <section className="card stack">
-            <div className="section-head">
-              <div>
-                <p className="eyebrow">Step 1</p>
-                <h1>Script</h1>
+          <div className="script-layout">
+            <section className="card stack script-pane">
+              <div className="section-head">
+                <div>
+                  <p className="eyebrow">Step 1</p>
+                  <h1>Script</h1>
+                </div>
+                <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
               </div>
-              <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
-            </div>
-            <p className="muted">Record intermediate takes. Each take is transcribed and appended to the script.</p>
-            {mic.error ? <p className="error">{mic.error}</p> : null}
-            <textarea
-              className="script"
-              value={script}
-              disabled={busy && status === 'Transcribing…'}
-              onChange={(event) => setScript(event.target.value)}
-              placeholder="Your episode script will grow here."
-            />
-            <div className="record-row">
-              <RecorderButton
-                prominent
-                label="Record take"
-                liveLabel="Stop take"
-                deviceId={mic.deviceId}
-                disabled={busy || recording}
-                onRecordingChange={setRecording}
-                onComplete={(blob, duration, filename) => void onTake(blob, duration, filename)}
+              <p className="muted">
+                Record intermediate takes. You can keep recording while earlier takes upload and transcribe in order.
+              </p>
+              {mic.error ? <p className="error">{mic.error}</p> : null}
+              <textarea
+                className={takesPending ? 'script script-readonly' : 'script'}
+                value={script}
+                readOnly={takesPending}
+                onChange={(event) => {
+                  if (takesPending) return
+                  setScript(event.target.value)
+                }}
+                placeholder="Your episode script will grow here."
               />
-            </div>
-          </section>
+              <div className="record-row">
+                <RecorderButton
+                  prominent
+                  label="Record take"
+                  liveLabel="Stop take"
+                  deviceId={mic.deviceId}
+                  disabled={recording}
+                  pending={takesPending}
+                  pendingLabel={
+                    takeQueueCount > 1
+                      ? `Saving & transcribing · ${takeQueueCount} in queue`
+                      : takeProcessing
+                        ? 'Saving & transcribing'
+                        : undefined
+                  }
+                  onRecordingChange={setRecording}
+                  onComplete={(blob, duration, filename) => enqueueTake(blob, duration, filename)}
+                />
+              </div>
+            </section>
 
-          <Library
-            episode={episode}
-            kinds={['take']}
-            busy={busy}
-            onChange={keepDraft}
-            onTranscribe={(asset) => void transcribe(asset)}
-          />
+            <aside className="script-side">
+              <Library
+                episode={episode}
+                kinds={['take']}
+                busy={busy || takesPending}
+                compact
+                onChange={keepDraft}
+                onTranscribe={(asset) => void transcribe(asset)}
+              />
+            </aside>
+          </div>
 
           <footer className="step-footer">
-            <button className="btn primary" type="button" disabled={busy || recording || !script.trim()} onClick={() => goStep('edit')}>
-              Continue to editing
+            <button
+              className="btn primary"
+              type="button"
+              disabled={recording || takesPending || !script.trim()}
+              onClick={() => goStep('edit')}
+            >
+              {takesPending ? 'Waiting for takes…' : 'Continue to editing'}
             </button>
           </footer>
         </div>
