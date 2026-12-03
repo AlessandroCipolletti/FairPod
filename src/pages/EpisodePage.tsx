@@ -11,6 +11,7 @@ import {
   markReady,
   mediaUrl,
   patchEpisode,
+  promoteTake,
   transcribeAsset,
   updateDuration,
   uploadAsset,
@@ -21,7 +22,7 @@ import { formatClock, probeDuration } from '../lib/audio'
 import { downloadBlob, encodeWav, renderTimeline, timelineDuration } from '../lib/mix'
 import type { Asset, Clip, Episode, EqPreset, PendingAsset } from '../lib/types'
 
-type DraftStep = 'script' | 'edit'
+type DraftStep = 'script' | 'production' | 'post'
 
 type QueuedTake = {
   id: string
@@ -41,7 +42,13 @@ function stepKey(id: number) {
 
 function readStep(id: number): DraftStep {
   const value = sessionStorage.getItem(stepKey(id))
-  return value === 'edit' ? 'edit' : 'script'
+  if (value === 'production' || value === 'post') return value
+  if (value === 'edit') return 'post'
+  return 'script'
+}
+
+function scrollToTop() {
+  window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
 }
 
 export function EpisodePage() {
@@ -67,6 +74,8 @@ export function EpisodePage() {
   const hold = useRef(false)
   const takeQueue = useRef<QueuedTake[]>([])
   const takeDrain = useRef(false)
+  const shellRef = useRef<HTMLElement>(null)
+  const chromeRef = useRef<HTMLDivElement>(null)
   const episodeRef = useRef(episode)
   episodeRef.current = episode
   const draft = useRef({ script: '', timeline: [] as Clip[], preset: 'flat' as EqPreset })
@@ -81,7 +90,7 @@ export function EpisodePage() {
     return next?.assets.filter((asset) => asset.kind === 'take').reduce((max, asset) => Math.max(max, asset.seq), 0) ?? 0
   }
 
-  function syncPendingTakes(baseSeq = maxTakeSeq(episodeRef.current)) {
+  const syncPendingTakes = useCallback((baseSeq = maxTakeSeq(episodeRef.current)) => {
     // Queue is newest-first for the UI; oldest is processed first and becomes baseSeq+1.
     const queued = takeQueue.current.length
     takeQueue.current = takeQueue.current.map((item, index) => ({
@@ -96,27 +105,32 @@ export function EpisodePage() {
       })),
     )
     setTakeQueueCount(takeQueue.current.length)
-  }
+  }, [])
 
-  function adopt(next: Episode, markSaved = false) {
-    const nextTimeline = next.timeline ?? []
-    const nextPreset = next.eq?.preset ?? 'flat'
-    draft.current = { script: next.scriptText, timeline: nextTimeline, preset: nextPreset }
-    setEpisode(next)
-    setScript(next.scriptText)
-    setTimeline(nextTimeline)
-    setPreset(nextPreset)
-    if (takeQueue.current.length > 0) syncPendingTakes(maxTakeSeq(next))
-    if (markSaved) saved.current = signature(next.scriptText, nextTimeline, nextPreset)
-  }
+  const adopt = useCallback(
+    (next: Episode, markSaved = false) => {
+      const nextTimeline = next.timeline ?? []
+      const nextPreset = next.eq?.preset ?? 'flat'
+      draft.current = { script: next.scriptText, timeline: nextTimeline, preset: nextPreset }
+      setEpisode(next)
+      setScript(next.scriptText)
+      setTimeline(nextTimeline)
+      setPreset(nextPreset)
+      if (takeQueue.current.length > 0) syncPendingTakes(maxTakeSeq(next))
+      if (markSaved) saved.current = signature(next.scriptText, nextTimeline, nextPreset)
+    },
+    [syncPendingTakes],
+  )
 
   function goStep(next: DraftStep) {
     setDraftStep(next)
     sessionStorage.setItem(stepKey(episodeId), next)
+    scrollToTop()
   }
 
   useEffect(() => {
     setDraftStep(readStep(episodeId))
+    scrollToTop()
   }, [episodeId])
 
   useEffect(() => {
@@ -131,7 +145,30 @@ export function EpisodePage() {
     return () => {
       cancel = true
     }
-  }, [episodeId])
+  }, [adopt, episodeId])
+
+  const studioSticky = Boolean(
+    episode && episode.status === 'draft' && (draftStep === 'script' || draftStep === 'production'),
+  )
+
+  useEffect(() => {
+    const shell = shellRef.current
+    const chrome = chromeRef.current
+    if (!shell || !chrome || !studioSticky) {
+      shell?.style.removeProperty('--studio-chrome-h')
+      return
+    }
+    const sync = () => {
+      shell.style.setProperty('--studio-chrome-h', `${chrome.offsetHeight}px`)
+    }
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(chrome)
+    return () => {
+      observer.disconnect()
+      shell.style.removeProperty('--studio-chrome-h')
+    }
+  }, [studioSticky, episode?.status])
 
   useEffect(() => {
     if (!episode || episode.status !== 'draft' || busy || recording || hold.current || takeDrain.current) return
@@ -251,7 +288,7 @@ export function EpisodePage() {
     hold.current = true
     setBusy(true)
     setError('')
-    setStatus('Saving final take…')
+      setStatus('Saving performance…')
     try {
       await flush()
       const next = await withDurations(await uploadAsset(episode.id, blob, 'performance', durationMs, filename))
@@ -259,7 +296,7 @@ export function EpisodePage() {
       setStatus('')
     } catch (err) {
       setStatus('')
-      setError(err instanceof Error ? err.message : 'Could not save the final take')
+      setError(err instanceof Error ? err.message : 'Could not save the performance')
     } finally {
       hold.current = false
       setBusy(false)
@@ -300,6 +337,25 @@ export function EpisodePage() {
     }
   }
 
+  async function promote(asset: Asset) {
+    if (!episode) return
+    hold.current = true
+    setBusy(true)
+    setStatus('Promoting take…')
+    setError('')
+    try {
+      await flush()
+      adopt(await promoteTake(episode.id, asset.id), true)
+      setStatus('')
+    } catch (err) {
+      setStatus('')
+      setError(err instanceof Error ? err.message : 'Could not promote that take')
+    } finally {
+      hold.current = false
+      setBusy(false)
+    }
+  }
+
   async function exportMaster() {
     if (!episode) return
     hold.current = true
@@ -333,6 +389,9 @@ export function EpisodePage() {
     try {
       await flush()
       adopt(await markReady(episode.id), true)
+      sessionStorage.setItem(stepKey(episodeId), 'post')
+      setDraftStep('post')
+      scrollToTop()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not continue to publish')
     } finally {
@@ -344,6 +403,16 @@ export function EpisodePage() {
   if (!episode) {
     return (
       <main className="shell">
+        <header className="topbar">
+          <div className="brand-lockup">
+            <Link to="/" className="back-link" aria-label="Back to episodes">
+              <span aria-hidden="true">←</span>
+            </Link>
+            <Link to="/" className="brand">
+              FairPod
+            </Link>
+          </div>
+        </header>
         <p className="muted">{error || 'Loading episode…'}</p>
       </main>
     )
@@ -351,69 +420,118 @@ export function EpisodePage() {
 
   const master = episode.assets.find((asset) => asset.kind === 'master')
   const total = timelineDuration(timeline, episode.assets)
+  const performanceCount = episode.assets.filter((asset) => asset.kind === 'performance').length
   const activeStep = episode.status === 'published' ? 'done' : episode.status === 'ready' ? 'publish' : draftStep
-  const wide = activeStep === 'edit' || activeStep === 'script'
+  const leaveBlocked = busy || recording || takesPending || Boolean(publishNav?.busy)
+  const wide = activeStep === 'script' || activeStep === 'production' || activeStep === 'post'
+  const shellClass = [
+    'shell',
+    wide ? 'shell-wide' : '',
+    activeStep === 'script' || activeStep === 'production' ? 'shell-script' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   return (
-    <main className={wide ? 'shell shell-wide' : 'shell'}>
-      <header className="topbar">
-        <Link to="/" className="brand">
-          FairPod
-        </Link>
-        <span className={`badge ${episode.status}`}>{episode.status}</span>
-      </header>
-
-      {episode.status !== 'published' ? (
-        <nav className="stepper" aria-label="Episode steps">
-          <div className="stepper-steps">
-            <span className={activeStep === 'script' ? 'step on' : 'step'}>1. Script</span>
-            <span className={activeStep === 'edit' ? 'step on' : 'step'}>2. Edit</span>
-            <span className={activeStep === 'publish' ? 'step on' : 'step'}>3. Publish</span>
-          </div>
-          <div className="stepper-actions">
-            {activeStep === 'script' ? (
-              <button
-                className="btn primary"
-                type="button"
-                disabled={recording || takesPending || !script.trim()}
-                onClick={() => goStep('edit')}
+    <main ref={shellRef} className={shellClass}>
+      <div ref={chromeRef} className={studioSticky ? 'studio-chrome studio-chrome-sticky' : 'studio-chrome'}>
+        <header className="topbar">
+          <div className="brand-lockup">
+            {leaveBlocked ? (
+              <span
+                className="back-link is-disabled"
+                aria-disabled="true"
+                title="Wait for the current action to finish"
               >
-                {takesPending ? 'Waiting for takes…' : 'Continue to editing'}
-              </button>
-            ) : null}
-            {activeStep === 'edit' ? (
-              <>
-                <button className="btn ghost" type="button" disabled={busy || recording} onClick={() => goStep('script')}>
-                  Back
-                </button>
-                <button
-                  className="btn primary"
-                  type="button"
-                  disabled={busy || recording || !episode.hasMaster || episode.masterStale}
-                  onClick={() => void continueToPublish()}
-                >
-                  Continue to publish
-                </button>
-              </>
-            ) : null}
-            {activeStep === 'publish' && publishNav ? (
-              <>
-                <button className="btn ghost" type="button" disabled={publishNav.busy} onClick={publishNav.back}>
-                  Back
-                </button>
-                <button
-                  className="btn primary"
-                  type="button"
-                  disabled={!publishNav.canPublish}
-                  onClick={publishNav.publish}
-                >
-                  {publishNav.publishLabel}
-                </button>
-              </>
-            ) : null}
+                <span aria-hidden="true">←</span>
+              </span>
+            ) : (
+              <Link to="/" className="back-link" aria-label="Back to episodes" title="Back to episodes">
+                <span aria-hidden="true">←</span>
+              </Link>
+            )}
+            <Link to="/" className="brand" aria-disabled={leaveBlocked || undefined} onClick={(event) => {
+              if (leaveBlocked) event.preventDefault()
+            }}>
+              FairPod
+            </Link>
           </div>
-        </nav>
-      ) : null}
+          <span className={`badge ${episode.status}`}>{episode.status}</span>
+        </header>
+
+        {episode.status !== 'published' ? (
+          <nav className="stepper" aria-label="Episode steps">
+            <div className="stepper-steps">
+              <span className={activeStep === 'script' ? 'step on' : 'step'}>1. Script</span>
+              <span className={activeStep === 'production' ? 'step on' : 'step'}>2. Production</span>
+              <span className={activeStep === 'post' ? 'step on' : 'step'}>3. Post-production</span>
+              <span className={activeStep === 'publish' ? 'step on' : 'step'}>4. Publish</span>
+            </div>
+            <div className="stepper-actions">
+              {activeStep === 'script' ? (
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={recording || takesPending || !script.trim()}
+                  onClick={() => goStep('production')}
+                >
+                  {takesPending ? 'Waiting for takes…' : 'Continue to production'}
+                </button>
+              ) : null}
+              {activeStep === 'production' ? (
+                <>
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    disabled={busy || recording}
+                    onClick={() => goStep('script')}
+                  >
+                    Back
+                  </button>
+                  <button
+                    className="btn primary"
+                    type="button"
+                    disabled={busy || recording || performanceCount === 0}
+                    onClick={() => goStep('post')}
+                  >
+                    Continue to post-production
+                  </button>
+                </>
+              ) : null}
+              {activeStep === 'post' ? (
+                <>
+                  <button className="btn ghost" type="button" disabled={busy} onClick={() => goStep('production')}>
+                    Back
+                  </button>
+                  <button
+                    className="btn primary"
+                    type="button"
+                    disabled={busy || !episode.hasMaster || episode.masterStale}
+                    onClick={() => void continueToPublish()}
+                  >
+                    Continue to publish
+                  </button>
+                </>
+              ) : null}
+              {activeStep === 'publish' && publishNav ? (
+                <>
+                  <button className="btn ghost" type="button" disabled={publishNav.busy} onClick={publishNav.back}>
+                    Back
+                  </button>
+                  <button
+                    className="btn primary"
+                    type="button"
+                    disabled={!publishNav.canPublish}
+                    onClick={publishNav.publish}
+                  >
+                    {publishNav.publishLabel}
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </nav>
+        ) : null}
+      </div>
 
       {status && draftStep !== 'script' ? <p className="status">{status}</p> : null}
       {error ? (
@@ -447,54 +565,56 @@ export function EpisodePage() {
           onNavChange={onPublishNavChange}
           onChange={(next) => {
             adopt(next, true)
-            if (next.status === 'draft') goStep('edit')
+            if (next.status === 'draft') goStep('post')
           }}
         />
       ) : draftStep === 'script' ? (
         <div className="step-panel">
           <div className="script-layout">
-            <section className="card stack script-pane script-pane-fill">
-              <div className="section-head">
-                <div>
-                  <p className="eyebrow">Step 1</p>
-                  <h1>Script</h1>
+            <div className="script-pane-track">
+              <section className="card stack script-pane script-pane-fill">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">Step 1</p>
+                    <h1>Script</h1>
+                  </div>
+                  <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
                 </div>
-                <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
-              </div>
-              <p className="muted">
-                Record intermediate takes. You can keep recording while earlier takes upload and transcribe in order.
-              </p>
-              {mic.error ? <p className="error">{mic.error}</p> : null}
-              <textarea
-                className={takesPending ? 'script script-readonly' : 'script'}
-                value={script}
-                readOnly={takesPending}
-                onChange={(event) => {
-                  if (takesPending) return
-                  setScript(event.target.value)
-                }}
-                placeholder="Your episode script will grow here."
-              />
-              <div className="record-row">
-                <RecorderButton
-                  prominent
-                  label="Record take"
-                  liveLabel="Stop take"
-                  deviceId={mic.deviceId}
-                  disabled={recording}
-                  pending={takesPending}
-                  pendingLabel={
-                    takeQueueCount > 1
-                      ? `Saving & transcribing · ${takeQueueCount} in queue`
-                      : takeProcessing
-                        ? 'Saving & transcribing'
-                        : undefined
-                  }
-                  onRecordingChange={setRecording}
-                  onComplete={(blob, duration, filename) => enqueueTake(blob, duration, filename)}
+                <p className="muted">
+                  Draft the episode in text, or record intermediate takes that transcribe into the script.
+                </p>
+                {mic.error ? <p className="error">{mic.error}</p> : null}
+                <textarea
+                  className={takesPending ? 'script script-readonly' : 'script'}
+                  value={script}
+                  readOnly={takesPending}
+                  onChange={(event) => {
+                    if (takesPending) return
+                    setScript(event.target.value)
+                  }}
+                  placeholder="Your episode script will grow here."
                 />
-              </div>
-            </section>
+                <div className="record-row">
+                  <RecorderButton
+                    prominent
+                    label="Record take"
+                    liveLabel="Stop take"
+                    deviceId={mic.deviceId}
+                    disabled={recording}
+                    pending={takesPending}
+                    pendingLabel={
+                      takeQueueCount > 1
+                        ? `Saving & transcribing · ${takeQueueCount} in queue`
+                        : takeProcessing
+                          ? 'Saving & transcribing'
+                          : undefined
+                    }
+                    onRecordingChange={setRecording}
+                    onComplete={(blob, duration, filename) => enqueueTake(blob, duration, filename)}
+                  />
+                </div>
+              </section>
+            </div>
 
             <aside className="script-side">
               <Library
@@ -509,45 +629,72 @@ export function EpisodePage() {
             </aside>
           </div>
         </div>
+      ) : draftStep === 'production' ? (
+        <div className="step-panel">
+          <div className="script-layout">
+            <div className="script-pane-track">
+              <section className="card stack script-pane script-pane-fill">
+                <div className="section-head">
+                  <div>
+                    <p className="eyebrow">Step 2</p>
+                    <h1>Production</h1>
+                  </div>
+                  <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
+                </div>
+                <p className="muted">
+                  Read the script and record the speech A-roll. Capture as many takes as you need before mixing.
+                </p>
+                {mic.error ? <p className="error">{mic.error}</p> : null}
+                <textarea className="script script-readonly" value={script} readOnly />
+                <div className="record-row">
+                  <RecorderButton
+                    prominent
+                    label="Record performance"
+                    liveLabel="Stop recording"
+                    deviceId={mic.deviceId}
+                    disabled={busy || recording}
+                    onRecordingChange={setRecording}
+                    onComplete={(blob, duration, filename) => void onPerformance(blob, duration, filename)}
+                  />
+                </div>
+              </section>
+            </div>
+
+            <aside className="script-side">
+              <Library
+                episode={episode}
+                kinds={['performance', 'take']}
+                busy={busy}
+                compact
+                onChange={keepDraft}
+                onPromote={(asset) => void promote(asset)}
+              />
+            </aside>
+          </div>
+        </div>
       ) : (
         <div className="step-panel">
-          <div className="edit-layout">
-            <section className="card stack script-pane">
-              <div className="section-head">
-                <div>
-                  <p className="eyebrow">Step 2</p>
-                  <h1>Edit</h1>
-                </div>
-                <MicSelect deviceId={mic.deviceId} devices={mic.devices} onEnable={() => void mic.enable()} onChange={mic.choose} />
-              </div>
-              <p className="muted">
-                Read the script and record as many final takes as you need. Re-record a bad sentence, then trim and replace it on the timeline.
-              </p>
-              {mic.error ? <p className="error">{mic.error}</p> : null}
-              <textarea className="script script-readonly" value={script} readOnly />
-              <div className="record-row">
-                <RecorderButton
-                  prominent
-                  label="Record final take"
-                  liveLabel="Stop recording"
-                  deviceId={mic.deviceId}
-                  disabled={busy || recording}
-                  onRecordingChange={setRecording}
-                  onComplete={(blob, duration, filename) => void onPerformance(blob, duration, filename)}
-                />
-              </div>
-            </section>
+          <section className="card stack">
+            <div>
+              <p className="eyebrow">Step 3</p>
+              <h1>Post-production</h1>
+            </div>
+            <p className="muted">
+              Generate music and sound effects, then arrange production speech and beds on the timeline.
+            </p>
+          </section>
 
+          <div className="edit-layout">
+            <GeneratePanel
+              episode={episode}
+              deviceId={mic.deviceId}
+              disabled={busy}
+              onBusy={setBusy}
+              onChange={(next) => {
+                void withDurations(next).then((filled) => keepDraft(filled))
+              }}
+            />
             <div className="edit-side">
-              <GeneratePanel
-                episode={episode}
-                deviceId={mic.deviceId}
-                disabled={busy}
-                onBusy={setBusy}
-                onChange={(next) => {
-                  void withDurations(next).then((filled) => keepDraft(filled))
-                }}
-              />
               <Library
                 episode={episode}
                 kinds={['performance', 'music', 'sfx']}

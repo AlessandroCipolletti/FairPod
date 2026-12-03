@@ -97,6 +97,10 @@ export function deleteAsset(episodeId: number, assetId: number) {
   return request<Episode>(`/episodes/${episodeId}/assets/${assetId}`, { method: 'DELETE' })
 }
 
+export function promoteTake(episodeId: number, assetId: number) {
+  return request<Episode>(`/episodes/${episodeId}/assets/${assetId}/promote`, { method: 'POST' })
+}
+
 export function updateDuration(episodeId: number, assetId: number, durationMs: number) {
   return request<Episode>(`/episodes/${episodeId}/assets/${assetId}`, {
     method: 'PATCH',

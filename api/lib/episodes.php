@@ -246,7 +246,7 @@ function insertAsset(int $episodeId, string $kind, string $relative, string $mim
     $seq = nextSeq($episodeId, $kind);
     $labels = [
         'take' => 'Take',
-        'performance' => 'Performance',
+        'performance' => 'Production take',
         'music' => 'Music',
         'sfx' => 'Sound effect',
         'master' => 'Master',
@@ -382,6 +382,45 @@ function appendTranscript(string $script, string $text): string
 function saveAssetTranscript(int $assetId, string $text): void
 {
     db()->prepare('UPDATE assets SET transcript_text = ? WHERE id = ?')->execute([$text, $assetId]);
+}
+
+function promoteTakeToPerformance(int $episodeId, int $assetId): array
+{
+    $episode = loadEpisodeRow($episodeId);
+    assertDraft($episode);
+    $asset = loadAsset($episodeId, $assetId);
+    if ($asset['kind'] !== 'take') {
+        fail('Only script takes can be promoted to production', 400);
+    }
+    $source = absoluteStored((string) $asset['file_path']);
+    if (!is_file($source)) {
+        fail('Audio file missing', 404);
+    }
+    $ext = pathinfo($source, PATHINFO_EXTENSION);
+    if (!is_string($ext) || $ext === '') {
+        $ext = 'webm';
+    }
+    $dir = mediaRoot() . '/' . $episodeId;
+    ensureDir($dir);
+    $dest = $dir . '/performance-' . bin2hex(random_bytes(6)) . '.' . $ext;
+    if (!copy($source, $dest)) {
+        fail('Could not promote that take', 500);
+    }
+    $created = insertAsset(
+        $episodeId,
+        'performance',
+        relativeToRoot($dest),
+        (string) $asset['mime'],
+        $asset['duration_ms'] !== null ? (int) $asset['duration_ms'] : null,
+        'promote',
+        null,
+    );
+    $transcript = isset($asset['transcript_text']) && is_string($asset['transcript_text']) ? trim($asset['transcript_text']) : '';
+    if ($transcript !== '') {
+        saveAssetTranscript((int) $created['id'], $transcript);
+    }
+    touchEpisode($episodeId, []);
+    return presentEpisode($episodeId);
 }
 
 function transcribeAsset(int $episodeId, int $assetId): array

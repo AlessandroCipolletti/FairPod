@@ -43,6 +43,73 @@ p, h1, h2 { margin: 0; }
 
 .shell > * + * { margin-top: 24px; }
 
+.studio-chrome {
+  display: grid;
+  gap: 16px;
+}
+
+/* Script/Production: sticky left pane, page scroll moves the takes column. */
+@media (min-width: 768px) {
+  .shell-wide.shell-script {
+    /* Exact viewport fit when the right column is short: chrome + pane + bottom pad = 100dvh. */
+    padding-top: 0;
+    padding-bottom: 24px;
+  }
+
+  /* Drop the default shell sibling gap — it was adding a phantom scrollbar. */
+  .shell-wide.shell-script > .studio-chrome-sticky + .step-panel {
+    margin-top: 0;
+  }
+
+  .shell-wide.shell-script .studio-chrome-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg);
+    padding-top: 24px;
+    padding-bottom: 16px;
+  }
+
+  .shell-wide.shell-script .script-layout {
+    grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.75fr);
+    align-items: stretch;
+  }
+
+  /* Stretch with the takes column so sticky can stay put until the page ends. */
+  .shell-wide.shell-script .script-pane-track {
+    min-width: 0;
+  }
+
+  .shell-wide.shell-script .card.stack.script-pane-fill {
+    position: sticky;
+    top: var(--studio-chrome-h, 120px);
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--studio-chrome-h, 120px) - 24px);
+    max-height: calc(100dvh - var(--studio-chrome-h, 120px) - 24px);
+    overflow: hidden;
+    gap: 16px;
+  }
+
+  .shell-wide.shell-script .card.stack.script-pane-fill > .section-head,
+  .shell-wide.shell-script .card.stack.script-pane-fill > .muted,
+  .shell-wide.shell-script .card.stack.script-pane-fill > .error,
+  .shell-wide.shell-script .card.stack.script-pane-fill > .record-row {
+    flex: 0 0 auto;
+  }
+
+  .shell-wide.shell-script .card.stack.script-pane-fill > .script {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    resize: none;
+  }
+
+  .shell-wide.shell-script .script-side {
+    align-content: start;
+  }
+}
+
 .stepper {
   display: flex;
   flex-wrap: wrap;
@@ -85,26 +152,6 @@ p, h1, h2 { margin: 0; }
     grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
     align-items: start;
   }
-
-  .script-layout {
-    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.75fr);
-    align-items: start;
-  }
-
-  .script-pane-fill {
-    display: flex;
-    flex-direction: column;
-    min-height: calc(100vh - 160px);
-    gap: 16px;
-  }
-
-  .script-pane-fill > .script {
-    flex: 1 1 auto;
-    min-height: 280px;
-    height: auto;
-    overflow-y: auto;
-    resize: none;
-  }
 }
 
 .edit-side,
@@ -115,7 +162,30 @@ p, h1, h2 { margin: 0; }
 
 .script-readonly {
   background: var(--soft);
-  min-height: 420px;
+}
+
+/* Mobile script step: tall first screen, takes appear after scrolling. */
+@media (max-width: 767px) {
+  .card.stack.script-pane-fill {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: calc(100dvh - 140px);
+  }
+
+  .card.stack.script-pane-fill > .section-head,
+  .card.stack.script-pane-fill > .muted,
+  .card.stack.script-pane-fill > .error,
+  .card.stack.script-pane-fill > .record-row {
+    flex: 0 0 auto;
+  }
+
+  .card.stack.script-pane-fill > .script {
+    flex: 1 1 auto;
+    min-height: 240px;
+    overflow-y: auto;
+    resize: none;
+  }
 }
 
 .library.compact { display: grid; gap: 16px; }
@@ -151,12 +221,51 @@ p, h1, h2 { margin: 0; }
   flex-wrap: wrap;
 }
 
+.page-head {
+  padding-bottom: 8px;
+}
+
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  color: inherit;
+  text-decoration: none;
+  font-size: 22px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.back-link:hover:not(.is-disabled) {
+  background: var(--soft);
+}
+
+.back-link.is-disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .brand {
-  font-size: 20px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: inherit;
   text-decoration: none;
+}
+
+.brand[aria-disabled='true'] {
+  pointer-events: none;
+  cursor: default;
 }
 
 .eyebrow {
@@ -167,6 +276,7 @@ p, h1, h2 { margin: 0; }
 
 h1, h2 { font-weight: 600; letter-spacing: -0.02em; }
 h1 { font-size: 32px; line-height: 1.25; }
+.page-head h1 { font-size: 22px; line-height: 1.35; }
 .card h1 { font-size: 24px; }
 h2 { font-size: 20px; line-height: 1.3; }
 
@@ -420,9 +530,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .modal .asset-actions { justify-content: flex-end; }
 
 @media (max-width: 640px) {
-  .shell { padding: 32px 16px 88px; }
+  .shell { padding: 32px 16px 64px; }
   .card { padding: 20px; }
   h1 { font-size: 28px; }
+  .page-head h1 { font-size: 20px; }
   .page-head, .record-row, .section-head { align-items: stretch; }
   .page-head, .record-row { flex-direction: column; }
   .page-head .btn, .record-row .btn, .record-row .recorder, .recorder .btn { width: 100%; }
@@ -432,5 +543,4 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
   .episode-list a { align-items: flex-start; }
   .stepper-actions { width: 100%; }
   .stepper-actions .btn { flex: 1; }
-  .script-readonly { min-height: 280px; }
 }

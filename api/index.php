@@ -77,6 +77,10 @@ if ($method === 'DELETE' && preg_match('#^/episodes/(\d+)/assets/(\d+)$#', $path
     jsonResponse(deleteAsset((int) $match[1], (int) $match[2]));
 }
 
+if ($method === 'POST' && preg_match('#^/episodes/(\d+)/assets/(\d+)/promote$#', $path, $match)) {
+    jsonResponse(promoteTakeToPerformance((int) $match[1], (int) $match[2]));
+}
+
 if ($method === 'POST' && preg_match('#^/episodes/(\d+)/transcribe$#', $path, $match)) {
     $body = jsonBody();
     jsonResponse(transcribeAsset((int) $match[1], (int) ($body['assetId'] ?? 0)));

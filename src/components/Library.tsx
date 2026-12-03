@@ -11,7 +11,7 @@ type LibraryGroup = {
 
 const DEFAULT_GROUPS: LibraryGroup[] = [
   { id: 'take', title: 'Takes', kinds: ['take'] },
-  { id: 'performance', title: 'Final takes', kinds: ['performance'] },
+  { id: 'performance', title: 'Production takes', kinds: ['performance'] },
   { id: 'generated', title: 'Music & sound effects', kinds: ['music', 'sfx'] },
 ]
 
@@ -37,6 +37,7 @@ export function Library({
   onChange,
   onAdd,
   onTranscribe,
+  onPromote,
 }: {
   episode: Episode
   kinds?: Asset['kind'][]
@@ -48,6 +49,7 @@ export function Library({
   onChange?: (episode: Episode) => void
   onAdd?: (asset: Asset) => void
   onTranscribe?: (asset: Asset) => void
+  onPromote?: (asset: Asset) => void
 }) {
   const groups = groupsForKinds(kinds)
   const master = episode.assets.find((asset) => asset.kind === 'master')
@@ -113,6 +115,17 @@ export function Library({
                       {onAdd ? (
                         <button className="btn ghost small" type="button" disabled={busy} onClick={() => onAdd(asset)}>
                           Add to timeline
+                        </button>
+                      ) : null}
+                      {asset.kind === 'take' && onPromote ? (
+                        <button
+                          className="btn ghost small"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onPromote(asset)}
+                          title="Copy this take into production takes for post-production"
+                        >
+                          Promote to production
                         </button>
                       ) : null}
                       {asset.kind === 'take' && onTranscribe ? (

@@ -112,7 +112,7 @@ export function PublishPanel({
     <div className="step-panel">
       <section className="card stack">
         <div>
-          <p className="eyebrow">Step 3</p>
+          <p className="eyebrow">Step 4</p>
           <h1>Publish</h1>
         </div>
         <p className="muted">Add a title and cover, then publish the still-image video to YouTube.</p>
