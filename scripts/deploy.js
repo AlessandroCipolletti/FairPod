@@ -6,7 +6,9 @@ import { Client } from 'basic-ftp'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const envFile = path.join(root, '.env.deploy')
-const PRESERVE_REMOTE = new Set(['data', '.env'])
+const PRESERVE_REMOTE = new Set(['data', '.env', 'ffmpeg'])
+
+const isFfmpegRemote = (remote) => remote === 'ffmpeg' || remote.startsWith('ffmpeg/')
 
 const fail = (message) => {
   console.error(message)
@@ -118,7 +120,7 @@ const deleteEntry = async (client, entry) => {
 }
 
 const emptyWorkingDir = async (client, remotePath) => {
-  console.log(`Emptying ${remotePath} (keeping data/ and .env)`)
+  console.log(`Emptying ${remotePath} (keeping data/, .env, and ffmpeg/)`)
   let removed = 0
   for (let pass = 0; pass < 8; pass++) {
     const entries = (await listEntries(client)).filter((entry) => !PRESERVE_REMOTE.has(entry.name))
@@ -136,6 +138,39 @@ const emptyWorkingDir = async (client, remotePath) => {
   if (left.length > 0) {
     fail(`Could not empty ${remotePath}. Remaining: ${left.map((entry) => entry.name).join(', ')}`)
   }
+}
+
+const listExistingFfmpegFiles = async (client, remotePath) => {
+  const existing = new Set()
+  try {
+    await client.cd(path.posix.join(remotePath, 'ffmpeg'))
+  } catch {
+    await client.cd(remotePath)
+    return existing
+  }
+  for (const entry of await listEntries(client)) {
+    if (entry.isFile) existing.add(entry.name)
+  }
+  await client.cd(remotePath)
+  return existing
+}
+
+const filterUploadFiles = (files, existingFfmpeg) => {
+  const selected = []
+  let skipped = 0
+  for (const file of files) {
+    if (isFfmpegRemote(file.remote)) {
+      const name = path.posix.basename(file.remote)
+      if (existingFfmpeg.has(name)) {
+        skipped++
+        console.log(`skip ${file.remote} (already on server)`)
+        continue
+      }
+    }
+    selected.push(file)
+  }
+  if (skipped > 0) console.log(`Skipped ${skipped} existing ffmpeg file(s)`)
+  return selected
 }
 
 const collectFiles = (dir, prefix = '') => {
@@ -203,14 +238,19 @@ const upload = async ({ host, port, user, password, secure, remoteDir, parallel 
     remotePath = await client.pwd()
     if (remotePath === '/') fail('Refusing to replace the FTP root.')
     await emptyWorkingDir(client, remotePath)
-    files = collectFiles(path.join(root, 'dist'))
+    const existingFfmpeg = await listExistingFfmpegFiles(client, remotePath)
+    files = filterUploadFiles(collectFiles(path.join(root, 'dist')), existingFfmpeg)
     await ensureRemoteDirs(client, remotePath, files)
   } finally {
     client.close()
   }
-  await uploadFiles(options, remotePath, files, parallel)
+  if (files.length === 0) {
+    console.log('Nothing new to upload.')
+  } else {
+    await uploadFiles(options, remotePath, files, parallel)
+  }
   console.log(`Deployed to ${host}${remotePath}`)
-  console.log('Remote data/ and .env were left in place.')
+  console.log('Remote data/, .env, and ffmpeg/ were left in place when already present.')
 }
 
 loadEnvFile(envFile)
