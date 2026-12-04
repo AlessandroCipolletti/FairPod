@@ -70,7 +70,16 @@ if ($method === 'POST' && preg_match('#^/episodes/(\d+)/assets$#', $path, $match
 
 if ($method === 'PATCH' && preg_match('#^/episodes/(\d+)/assets/(\d+)$#', $path, $match)) {
     $body = jsonBody();
+    if (array_key_exists('label', $body)) {
+        jsonResponse(renameAsset((int) $match[1], (int) $match[2], (string) $body['label']));
+    }
     jsonResponse(updateAssetDuration((int) $match[1], (int) $match[2], (int) ($body['durationMs'] ?? 0)));
+}
+
+if ($method === 'PUT' && preg_match('#^/episodes/(\d+)/assets/order$#', $path, $match)) {
+    $body = jsonBody();
+    $assetIds = is_array($body['assetIds'] ?? null) ? $body['assetIds'] : [];
+    jsonResponse(reorderEpisodeAssets((int) $match[1], $assetIds));
 }
 
 if ($method === 'DELETE' && preg_match('#^/episodes/(\d+)/assets/(\d+)$#', $path, $match)) {

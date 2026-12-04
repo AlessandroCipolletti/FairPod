@@ -97,6 +97,20 @@ export function deleteAsset(episodeId: number, assetId: number) {
   return request<Episode>(`/episodes/${episodeId}/assets/${assetId}`, { method: 'DELETE' })
 }
 
+export function renameAsset(episodeId: number, assetId: number, label: string) {
+  return request<Episode>(`/episodes/${episodeId}/assets/${assetId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ label }),
+  })
+}
+
+export function reorderAssets(episodeId: number, assetIds: number[]) {
+  return request<Episode>(`/episodes/${episodeId}/assets/order`, {
+    method: 'PUT',
+    body: JSON.stringify({ assetIds }),
+  })
+}
+
 export function promoteTake(episodeId: number, assetId: number) {
   return request<Episode>(`/episodes/${episodeId}/assets/${assetId}/promote`, { method: 'POST' })
 }

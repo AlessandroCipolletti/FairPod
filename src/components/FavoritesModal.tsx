@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { attachFavorite, detachFavorite, listFavorites, mediaUrl, setAssetFavorite } from '../lib/api'
+import { attachFavorite, detachFavorite, listFavorites, mediaUrl, renameAsset, setAssetFavorite } from '../lib/api'
 import { formatClock } from '../lib/audio'
 import type { Asset, Episode } from '../lib/types'
+import { EditableAssetLabel } from './EditableAssetLabel'
 
 export function FavoritesModal({
   episode,
@@ -81,6 +82,21 @@ export function FavoritesModal({
     }
   }
 
+  async function saveLabel(asset: Asset, label: string) {
+    setError('')
+    setWorkingId(asset.id)
+    try {
+      const next = await renameAsset(episode.id, asset.id, label)
+      onChange(next)
+      setFavorites((current) => current.map((item) => (item.id === asset.id ? { ...item, label } : item)))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename that audio')
+      throw err
+    } finally {
+      setWorkingId(null)
+    }
+  }
+
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div
@@ -109,7 +125,11 @@ export function FavoritesModal({
             return (
               <li key={asset.id} className="asset">
                 <div className="asset-meta">
-                  <strong>{asset.label}</strong>
+                  <EditableAssetLabel
+                    value={asset.label || 'Untitled audio'}
+                    disabled={blocked}
+                    onSave={(label) => saveLabel(asset, label)}
+                  />
                   <span className="muted">
                     {asset.kind === 'music' ? 'Music' : 'SFX'}
                     {asset.durationMs ? ` · ${formatClock(asset.durationMs)}` : ''}

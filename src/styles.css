@@ -405,6 +405,60 @@ input:focus, textarea:focus, select:focus { border-color: var(--ink); }
 .asset-list, .clip-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
 .asset, .clip { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
 .asset:first-child, .clip:first-child { border-top: 0; padding-top: 0; }
+.asset {
+  border-radius: var(--radius);
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+.asset.is-dragging {
+  opacity: 0.55;
+  background: var(--soft);
+}
+.asset.is-drag-over {
+  box-shadow: inset 0 2px 0 var(--ink);
+}
+.asset-head {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+}
+.drag-handle {
+  cursor: grab;
+  user-select: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: -2px;
+  padding: 2px 4px;
+}
+.asset.is-dragging .drag-handle { cursor: grabbing; }
+.asset-label-button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: text;
+  border-radius: 4px;
+}
+.asset-label-button:hover:not(:disabled),
+.asset-label-button:focus-visible {
+  outline: none;
+  box-shadow: 0 1px 0 var(--ink);
+}
+.asset-label-input {
+  width: 100%;
+  border: 1px solid var(--ink);
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  font: inherit;
+  font-weight: 600;
+}
 .asset-pending {
   background: var(--soft);
   border: 1px dashed var(--line);

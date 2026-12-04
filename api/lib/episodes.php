@@ -32,11 +32,23 @@ function isShareableKind(string $kind): bool
     return $kind === 'music' || $kind === 'sfx';
 }
 
+function nextSortOrder(int $episodeId): int
+{
+    $stmt = db()->prepare('SELECT COALESCE(MIN(sort_order), 1) FROM episode_assets WHERE episode_id = ?');
+    $stmt->execute([$episodeId]);
+    return (int) $stmt->fetchColumn() - 1;
+}
+
 function linkAssetToEpisode(int $episodeId, int $assetId): void
 {
+    $exists = db()->prepare('SELECT 1 FROM episode_assets WHERE episode_id = ? AND asset_id = ?');
+    $exists->execute([$episodeId, $assetId]);
+    if ($exists->fetchColumn()) {
+        return;
+    }
     db()->prepare(
-        'INSERT OR IGNORE INTO episode_assets (episode_id, asset_id) VALUES (?, ?)'
-    )->execute([$episodeId, $assetId]);
+        'INSERT INTO episode_assets (episode_id, asset_id, sort_order) VALUES (?, ?, ?)'
+    )->execute([$episodeId, $assetId, nextSortOrder($episodeId)]);
 }
 
 function unlinkAssetFromEpisode(int $episodeId, int $assetId): void
@@ -121,7 +133,7 @@ function loadAssets(int $episodeId): array
         'SELECT a.* FROM assets a
          INNER JOIN episode_assets ea ON ea.asset_id = a.id
          WHERE ea.episode_id = ?
-         ORDER BY a.kind, a.seq, a.id'
+         ORDER BY ea.sort_order ASC, a.id ASC'
     );
     $stmt->execute([$episodeId]);
     return $stmt->fetchAll();
@@ -411,6 +423,78 @@ function updateAssetDuration(int $episodeId, int $assetId, int $durationMs): arr
     assertDraft($row);
     loadAsset($episodeId, $assetId);
     db()->prepare('UPDATE assets SET duration_ms = ? WHERE id = ?')->execute([max(0, $durationMs), $assetId]);
+    touchEpisode($episodeId, []);
+    return presentEpisode($episodeId);
+}
+
+function assetLinkedToEpisode(int $episodeId, int $assetId): bool
+{
+    $stmt = db()->prepare('SELECT 1 FROM episode_assets WHERE episode_id = ? AND asset_id = ?');
+    $stmt->execute([$episodeId, $assetId]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function renameAsset(int $episodeId, int $assetId, string $label): array
+{
+    $episode = loadEpisodeRow($episodeId);
+    assertNotPublished($episode);
+    $label = trim($label);
+    if ($label === '') {
+        fail('Give this audio a name', 400);
+    }
+    $asset = loadAssetRow($assetId);
+    $linked = assetLinkedToEpisode($episodeId, $assetId);
+    if (!$linked) {
+        if (!isShareableKind((string) $asset['kind']) || (int) ($asset['is_favorite'] ?? 0) !== 1) {
+            fail('Audio not found', 404);
+        }
+    }
+    if (!in_array((string) $asset['kind'], ['take', 'performance', 'music', 'sfx'], true)) {
+        fail('This file cannot be renamed', 400);
+    }
+    db()->prepare('UPDATE assets SET label = ? WHERE id = ?')->execute([$label, $assetId]);
+    touchEpisode($episodeId, []);
+    return presentEpisode($episodeId);
+}
+
+function reorderEpisodeAssets(int $episodeId, array $assetIds): array
+{
+    $episode = loadEpisodeRow($episodeId);
+    assertDraft($episode);
+    $ids = [];
+    foreach ($assetIds as $assetId) {
+        $id = (int) $assetId;
+        if ($id > 0) {
+            $ids[] = $id;
+        }
+    }
+    $ids = array_values(array_unique($ids));
+    if ($ids === []) {
+        fail('Nothing to reorder', 400);
+    }
+    $current = loadAssets($episodeId);
+    $currentIds = array_map(static fn(array $row): int => (int) $row['id'], $current);
+    $currentSet = array_fill_keys($currentIds, true);
+    foreach ($ids as $id) {
+        if (!isset($currentSet[$id])) {
+            fail('Audio not found on this episode', 404);
+        }
+    }
+    $idSet = array_fill_keys($ids, true);
+    $reorderedGroup = $ids;
+    $groupIndex = 0;
+    $nextOrder = [];
+    foreach ($currentIds as $id) {
+        if (isset($idSet[$id])) {
+            $nextOrder[] = $reorderedGroup[$groupIndex++];
+        } else {
+            $nextOrder[] = $id;
+        }
+    }
+    $stmt = db()->prepare('UPDATE episode_assets SET sort_order = ? WHERE episode_id = ? AND asset_id = ?');
+    foreach ($nextOrder as $index => $assetId) {
+        $stmt->execute([$index + 1, $episodeId, $assetId]);
+    }
     touchEpisode($episodeId, []);
     return presentEpisode($episodeId);
 }
