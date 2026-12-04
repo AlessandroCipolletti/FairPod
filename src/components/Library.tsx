@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { deleteAsset, mediaUrl } from '../lib/api'
+import { deleteAsset, mediaUrl, setAssetFavorite } from '../lib/api'
 import { formatClock } from '../lib/audio'
 import type { Asset, Episode, PendingAsset } from '../lib/types'
 
@@ -38,6 +38,7 @@ export function Library({
   onAdd,
   onTranscribe,
   onPromote,
+  onFavoriteChange,
 }: {
   episode: Episode
   kinds?: Asset['kind'][]
@@ -50,6 +51,7 @@ export function Library({
   onAdd?: (asset: Asset) => void
   onTranscribe?: (asset: Asset) => void
   onPromote?: (asset: Asset) => void
+  onFavoriteChange?: (episode: Episode) => void
 }) {
   const groups = groupsForKinds(kinds)
   const master = episode.assets.find((asset) => asset.kind === 'master')
@@ -63,6 +65,24 @@ export function Library({
       onChange(await deleteAsset(episode.id, asset.id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete that file')
+    }
+  }
+
+  async function toggleFavorite(asset: Asset) {
+    if (!onFavoriteChange && !onChange) return
+    setError('')
+    try {
+      const result = await setAssetFavorite(asset.id, !asset.isFavorite)
+      const nextAssets = result.purged
+        ? episode.assets.filter((item) => item.id !== asset.id)
+        : episode.assets.map((item) =>
+            item.id === asset.id ? { ...item, isFavorite: Boolean(result.asset?.isFavorite) } : item,
+          )
+      const next = { ...episode, assets: nextAssets }
+      if (onFavoriteChange) onFavoriteChange(next)
+      else onChange?.(next)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update favorite')
     }
   }
 
@@ -117,6 +137,17 @@ export function Library({
                           Add to timeline
                         </button>
                       ) : null}
+                      {asset.kind === 'music' || asset.kind === 'sfx' ? (
+                        <button
+                          className={asset.isFavorite ? 'btn small favorite on' : 'btn ghost small favorite'}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void toggleFavorite(asset)}
+                          title={asset.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                        >
+                          {asset.isFavorite ? '★ Favorited' : '☆ Favorite'}
+                        </button>
+                      ) : null}
                       {asset.kind === 'take' && onPromote ? (
                         <button
                           className="btn ghost small"
@@ -140,7 +171,7 @@ export function Library({
                         </button>
                       ) : null}
                       <button className="btn danger small" type="button" disabled={busy} onClick={() => void remove(asset)}>
-                        Delete
+                        {asset.kind === 'music' || asset.kind === 'sfx' ? 'Remove' : 'Delete'}
                       </button>
                     </div>
                   )}

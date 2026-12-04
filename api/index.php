@@ -81,6 +81,23 @@ if ($method === 'POST' && preg_match('#^/episodes/(\d+)/assets/(\d+)/promote$#',
     jsonResponse(promoteTakeToPerformance((int) $match[1], (int) $match[2]));
 }
 
+if ($method === 'POST' && preg_match('#^/episodes/(\d+)/assets/(\d+)/attach$#', $path, $match)) {
+    jsonResponse(attachFavoriteToEpisode((int) $match[1], (int) $match[2]));
+}
+
+if ($method === 'POST' && preg_match('#^/episodes/(\d+)/assets/(\d+)/detach$#', $path, $match)) {
+    jsonResponse(detachFavoriteFromEpisode((int) $match[1], (int) $match[2]));
+}
+
+if ($method === 'GET' && $path === '/favorites') {
+    jsonResponse(['favorites' => listFavoriteAssets()]);
+}
+
+if ($method === 'PATCH' && preg_match('#^/assets/(\d+)/favorite$#', $path, $match)) {
+    $body = jsonBody();
+    jsonResponse(setAssetFavorite((int) $match[1], (bool) ($body['favorite'] ?? false)));
+}
+
 if ($method === 'POST' && preg_match('#^/episodes/(\d+)/transcribe$#', $path, $match)) {
     $body = jsonBody();
     jsonResponse(transcribeAsset((int) $match[1], (int) ($body['assetId'] ?? 0)));

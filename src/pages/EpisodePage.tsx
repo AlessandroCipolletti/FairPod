@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { FavoritesModal } from '../components/FavoritesModal'
 import { GeneratePanel } from '../components/GeneratePanel'
 import { Library } from '../components/Library'
 import { MicSelect, useMicrophone } from '../components/MicSelect'
@@ -74,6 +75,7 @@ export function EpisodePage() {
   const [takeProcessing, setTakeProcessing] = useState(false)
   const [pendingTakes, setPendingTakes] = useState<PendingAsset[]>([])
   const [publishNav, setPublishNav] = useState<PublishNav | null>(null)
+  const [favoritesOpen, setFavoritesOpen] = useState(false)
   const onPublishNavChange = useCallback((nav: PublishNav | null) => setPublishNav(nav), [])
   const saved = useRef('')
   const hold = useRef(false)
@@ -713,12 +715,24 @@ export function EpisodePage() {
               }}
             />
             <div className="edit-side">
+              <div className="card stack">
+                <div className="section-head">
+                  <h2>Episode library</h2>
+                  <button className="btn ghost small" type="button" disabled={busy} onClick={() => setFavoritesOpen(true)}>
+                    Favorites
+                  </button>
+                </div>
+                <p className="muted">Speech takes stay on this episode. Pull shared music and SFX in from favorites.</p>
+              </div>
               <Library
                 episode={episode}
                 kinds={['performance', 'music', 'sfx']}
                 busy={busy}
                 compact
                 onChange={keepDraft}
+                onFavoriteChange={(next) => {
+                  void getEpisode(next.id).then((fresh) => keepDraft(fresh)).catch(() => keepDraft(next))
+                }}
                 onAdd={addClip}
               />
             </div>
@@ -745,6 +759,14 @@ export function EpisodePage() {
               Export master
             </button>
           </section>
+          {favoritesOpen ? (
+            <FavoritesModal
+              episode={episode}
+              busy={busy}
+              onClose={() => setFavoritesOpen(false)}
+              onChange={(next) => keepDraft(next)}
+            />
+          ) : null}
         </div>
       )}
     </main>

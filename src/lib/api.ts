@@ -1,4 +1,4 @@
-import type { Episode, EqPreset, Clip } from './types'
+import type { Asset, Episode, EqPreset, Clip } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -99,6 +99,25 @@ export function deleteAsset(episodeId: number, assetId: number) {
 
 export function promoteTake(episodeId: number, assetId: number) {
   return request<Episode>(`/episodes/${episodeId}/assets/${assetId}/promote`, { method: 'POST' })
+}
+
+export function listFavorites() {
+  return request<{ favorites: Asset[] }>('/favorites')
+}
+
+export function setAssetFavorite(assetId: number, favorite: boolean) {
+  return request<{ asset: Asset | null; purged: boolean; favorites: Asset[] }>(`/assets/${assetId}/favorite`, {
+    method: 'PATCH',
+    body: JSON.stringify({ favorite }),
+  })
+}
+
+export function attachFavorite(episodeId: number, assetId: number) {
+  return request<Episode>(`/episodes/${episodeId}/assets/${assetId}/attach`, { method: 'POST' })
+}
+
+export function detachFavorite(episodeId: number, assetId: number) {
+  return request<Episode>(`/episodes/${episodeId}/assets/${assetId}/detach`, { method: 'POST' })
 }
 
 export function updateDuration(episodeId: number, assetId: number, durationMs: number) {

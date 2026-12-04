@@ -13,7 +13,7 @@ function assetOut(array $row): array
     }
     return [
         'id' => (int) $row['id'],
-        'episodeId' => (int) $row['episode_id'],
+        'episodeId' => $row['episode_id'] !== null ? (int) $row['episode_id'] : null,
         'kind' => $row['kind'],
         'seq' => (int) $row['seq'],
         'label' => $row['label'],
@@ -22,8 +22,58 @@ function assetOut(array $row): array
         'source' => $row['source'],
         'prompt' => $row['prompt'],
         'transcriptText' => $transcript,
+        'isFavorite' => (int) ($row['is_favorite'] ?? 0) === 1,
         'createdAt' => $row['created_at'],
     ];
+}
+
+function isShareableKind(string $kind): bool
+{
+    return $kind === 'music' || $kind === 'sfx';
+}
+
+function linkAssetToEpisode(int $episodeId, int $assetId): void
+{
+    db()->prepare(
+        'INSERT OR IGNORE INTO episode_assets (episode_id, asset_id) VALUES (?, ?)'
+    )->execute([$episodeId, $assetId]);
+}
+
+function unlinkAssetFromEpisode(int $episodeId, int $assetId): void
+{
+    db()->prepare('DELETE FROM episode_assets WHERE episode_id = ? AND asset_id = ?')->execute([$episodeId, $assetId]);
+}
+
+function assetLinkCount(int $assetId): int
+{
+    $stmt = db()->prepare('SELECT COUNT(*) FROM episode_assets WHERE asset_id = ?');
+    $stmt->execute([$assetId]);
+    return (int) $stmt->fetchColumn();
+}
+
+function loadAssetRow(int $assetId): array
+{
+    $stmt = db()->prepare('SELECT * FROM assets WHERE id = ?');
+    $stmt->execute([$assetId]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        fail('Audio not found', 404);
+    }
+    return $row;
+}
+
+function purgeAssetIfOrphan(array $asset): bool
+{
+    $assetId = (int) $asset['id'];
+    if (assetLinkCount($assetId) > 0) {
+        return false;
+    }
+    if ((int) ($asset['is_favorite'] ?? 0) === 1) {
+        return false;
+    }
+    deleteStored($asset['file_path']);
+    db()->prepare('DELETE FROM assets WHERE id = ?')->execute([$assetId]);
+    return true;
 }
 
 function episodeOut(array $row, array $assets): array
@@ -67,9 +117,24 @@ function loadEpisodeRow(int $id): array
 
 function loadAssets(int $episodeId): array
 {
-    $stmt = db()->prepare('SELECT * FROM assets WHERE episode_id = ? ORDER BY kind, seq, id');
+    $stmt = db()->prepare(
+        'SELECT a.* FROM assets a
+         INNER JOIN episode_assets ea ON ea.asset_id = a.id
+         WHERE ea.episode_id = ?
+         ORDER BY a.kind, a.seq, a.id'
+    );
     $stmt->execute([$episodeId]);
     return $stmt->fetchAll();
+}
+
+function listFavoriteAssets(): array
+{
+    $stmt = db()->query(
+        "SELECT * FROM assets
+         WHERE is_favorite = 1 AND kind IN ('music', 'sfx')
+         ORDER BY kind, id DESC"
+    );
+    return array_map('assetOut', $stmt->fetchAll());
 }
 
 function presentEpisode(int $id): array
@@ -191,6 +256,7 @@ function normalizeTimeline(array $clips): array
 function wipeDatabase(): void
 {
     $pdo = db();
+    $pdo->exec('DELETE FROM episode_assets');
     $pdo->exec('DELETE FROM assets');
     $pdo->exec('DELETE FROM episodes');
     $sequence = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")->fetchColumn();
@@ -229,8 +295,14 @@ function deleteEpisode(int $id): void
     $row = loadEpisodeRow($id);
     $assets = loadAssets($id);
     db()->prepare('DELETE FROM episodes WHERE id = ?')->execute([$id]);
+    db()->prepare('UPDATE assets SET episode_id = NULL WHERE episode_id = ?')->execute([$id]);
     foreach ($assets as $asset) {
+        if (isShareableKind((string) $asset['kind'])) {
+            purgeAssetIfOrphan($asset);
+            continue;
+        }
         deleteStored($asset['file_path']);
+        db()->prepare('DELETE FROM assets WHERE id = ?')->execute([(int) $asset['id']]);
     }
     deleteStored($row['cover_image_path']);
     deleteStored($row['final_audio_path']);
@@ -267,6 +339,7 @@ function insertAsset(int $episodeId, string $kind, string $relative, string $mim
     );
     $stmt->execute([$episodeId, $kind, $seq, $label, $relative, $mime, $durationMs, $source, $prompt, nowIso()]);
     $id = (int) db()->lastInsertId();
+    linkAssetToEpisode($episodeId, $id);
     $found = db()->prepare('SELECT * FROM assets WHERE id = ?');
     $found->execute([$id]);
     $row = $found->fetch();
@@ -275,8 +348,12 @@ function insertAsset(int $episodeId, string $kind, string $relative, string $mim
 
 function loadAsset(int $episodeId, int $assetId): array
 {
-    $stmt = db()->prepare('SELECT * FROM assets WHERE id = ? AND episode_id = ?');
-    $stmt->execute([$assetId, $episodeId]);
+    $stmt = db()->prepare(
+        'SELECT a.* FROM assets a
+         INNER JOIN episode_assets ea ON ea.asset_id = a.id
+         WHERE ea.episode_id = ? AND a.id = ?'
+    );
+    $stmt->execute([$episodeId, $assetId]);
     $row = $stmt->fetch();
     if (!$row) {
         fail('Audio not found', 404);
@@ -338,12 +415,24 @@ function updateAssetDuration(int $episodeId, int $assetId, int $durationMs): arr
     return presentEpisode($episodeId);
 }
 
+function removeAssetFromTimeline(array $episode, int $assetId): array
+{
+    $timeline = json_decode((string) $episode['timeline_json'], true);
+    if (!is_array($timeline)) {
+        $timeline = [];
+    }
+    return array_values(array_filter($timeline, static function ($clip) use ($assetId) {
+        return is_array($clip) && (int) ($clip['assetId'] ?? 0) !== $assetId;
+    }));
+}
+
 function deleteAsset(int $episodeId, int $assetId): array
 {
     $episode = loadEpisodeRow($episodeId);
     assertDraft($episode);
     $asset = loadAsset($episodeId, $assetId);
     if ($asset['kind'] === 'master') {
+        unlinkAssetFromEpisode($episodeId, $assetId);
         deleteStored($asset['file_path']);
         db()->prepare('DELETE FROM assets WHERE id = ?')->execute([$assetId]);
         touchEpisode($episodeId, [
@@ -353,13 +442,16 @@ function deleteAsset(int $episodeId, int $assetId): array
         ]);
         return presentEpisode($episodeId);
     }
-    $timeline = json_decode((string) $episode['timeline_json'], true);
-    if (!is_array($timeline)) {
-        $timeline = [];
+    $timeline = removeAssetFromTimeline($episode, $assetId);
+    if (isShareableKind((string) $asset['kind'])) {
+        unlinkAssetFromEpisode($episodeId, $assetId);
+        purgeAssetIfOrphan($asset);
+        touchEpisode($episodeId, [
+            'timeline_json' => json_encode(normalizeTimeline($timeline), JSON_UNESCAPED_UNICODE),
+        ]);
+        return presentEpisode($episodeId);
     }
-    $timeline = array_values(array_filter($timeline, static function ($clip) use ($assetId) {
-        return is_array($clip) && (int) ($clip['assetId'] ?? 0) !== $assetId;
-    }));
+    unlinkAssetFromEpisode($episodeId, $assetId);
     deleteStored($asset['file_path']);
     db()->prepare('DELETE FROM assets WHERE id = ?')->execute([$assetId]);
     if ($asset['kind'] === 'cover') {
@@ -373,6 +465,55 @@ function deleteAsset(int $episodeId, int $assetId): array
         ]);
     }
     return presentEpisode($episodeId);
+}
+
+function attachFavoriteToEpisode(int $episodeId, int $assetId): array
+{
+    $episode = loadEpisodeRow($episodeId);
+    assertDraft($episode);
+    $asset = loadAssetRow($assetId);
+    if (!isShareableKind((string) $asset['kind'])) {
+        fail('Only music and sound effects can be attached from favorites', 400);
+    }
+    if ((int) ($asset['is_favorite'] ?? 0) !== 1) {
+        fail('Only favorites can be added from the library', 400);
+    }
+    linkAssetToEpisode($episodeId, $assetId);
+    touchEpisode($episodeId, []);
+    return presentEpisode($episodeId);
+}
+
+function detachFavoriteFromEpisode(int $episodeId, int $assetId): array
+{
+    $episode = loadEpisodeRow($episodeId);
+    assertDraft($episode);
+    $asset = loadAsset($episodeId, $assetId);
+    if (!isShareableKind((string) $asset['kind'])) {
+        fail('Only music and sound effects can be detached this way', 400);
+    }
+    $timeline = removeAssetFromTimeline($episode, $assetId);
+    unlinkAssetFromEpisode($episodeId, $assetId);
+    purgeAssetIfOrphan($asset);
+    touchEpisode($episodeId, [
+        'timeline_json' => json_encode(normalizeTimeline($timeline), JSON_UNESCAPED_UNICODE),
+    ]);
+    return presentEpisode($episodeId);
+}
+
+function setAssetFavorite(int $assetId, bool $favorite): array
+{
+    $asset = loadAssetRow($assetId);
+    if (!isShareableKind((string) $asset['kind'])) {
+        fail('Only music and sound effects can be favorites', 400);
+    }
+    db()->prepare('UPDATE assets SET is_favorite = ? WHERE id = ?')->execute([$favorite ? 1 : 0, $assetId]);
+    $asset['is_favorite'] = $favorite ? 1 : 0;
+    if (!$favorite) {
+        if (purgeAssetIfOrphan($asset)) {
+            return ['asset' => null, 'purged' => true, 'favorites' => listFavoriteAssets()];
+        }
+    }
+    return ['asset' => assetOut(loadAssetRow($assetId)), 'purged' => false, 'favorites' => listFavoriteAssets()];
 }
 
 function appendTranscript(string $script, string $text): string

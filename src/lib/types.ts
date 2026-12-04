@@ -4,7 +4,7 @@ export type AssetKind = 'take' | 'performance' | 'music' | 'sfx' | 'master' | 'c
 
 export type Asset = {
   id: number
-  episodeId: number
+  episodeId: number | null
   kind: AssetKind
   seq: number
   label: string | null
@@ -13,6 +13,7 @@ export type Asset = {
   source: string | null
   prompt: string | null
   transcriptText: string | null
+  isFavorite: boolean
   createdAt: string
 }
 
